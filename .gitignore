@@ -2,3 +2,7 @@
 *.env.local
 bin/
 obj/
+
+# Visual Studio local files
+.vs/
+*.csproj.user
