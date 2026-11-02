@@ -1,0 +1,167 @@
+using System.Threading.RateLimiting;
+using DailyTracker.Api.Config;
+using DailyTracker.Api.Data;
+using DailyTracker.Api.Endpoints;
+using DailyTracker.Api.Security;
+using DailyTracker.Api.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+
+// Load secrets from the .env file at the repo root. Real environment variables take precedence over the file.
+for (var dir = new DirectoryInfo(Directory.GetCurrentDirectory()); dir is not null; dir = dir.Parent)
+{
+    var candidate = Path.Combine(dir.FullName, ".env");
+    if (!File.Exists(candidate)) continue;
+    DotNetEnv.Env.Load(candidate, new DotNetEnv.LoadOptions(clobberExistingVars: false));
+    break;
+}
+
+var builder = WebApplication.CreateBuilder(args);
+var settings = AppSettings.FromEnvironment();
+
+builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton(new FieldCipher(settings.DataKey));
+var secureIds = new SecureIds(settings.DataKey);
+builder.Services.AddSingleton(secureIds);
+// Every ID in a response or request body is an encrypted token, never a raw GUID.
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new SecureGuidJsonConverter(secureIds)));
+builder.Services.AddSingleton(new AttendanceRules(
+    TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId),
+    TimeOnly.Parse(settings.LateAfter)));
+builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(settings.ConnectionString));
+builder.Services.AddSingleton<PasswordHasher<AppUser>>();
+builder.Services.AddSingleton<PasswordService>();
+builder.Services.AddSingleton<TokenService>();
+// A cold model can take a minute or more to load, so the wait is long.
+builder.Services.AddHttpClient<TextPolisher>(c =>
+{
+    c.BaseAddress = new Uri(settings.OllamaUrl);
+    c.Timeout = TimeSpan.FromMinutes(3);
+});
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o =>
+    {
+        o.MapInboundClaims = false;
+        o.TokenValidationParameters = TokenService.Parameters(settings.JwtKey);
+    });
+builder.Services.AddAuthorization();
+
+// Login is the brute-force target, so it gets a tight per-IP limit on top of per-account lockout.
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = settings.LoginRatePerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Each polish holds the machine's model for several seconds.
+    o.AddPolicy("polish", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+});
+
+builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(365));
+builder.Services.AddProblemDetails();
+
+var app = builder.Build();
+
+// Create or upgrade the schema from migrations, then make sure there is a first admin.
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.MigrateAsync();
+    await DefaultRoles.EnsureAsync(db);
+
+    if (!await db.Users.AnyAsync())
+    {
+        var hasher = scope.ServiceProvider.GetRequiredService<PasswordService>();
+        var error = PasswordPolicy.Validate(settings.AdminPassword, settings.AdminUsername);
+        if (error is not null) throw new InvalidOperationException($"DT_ADMIN_PASSWORD: {error}");
+        var admin = new AppUser
+        {
+            Id = Guid.NewGuid(),
+            Name = "Administrator",
+            Username = settings.AdminUsername.ToLowerInvariant(),
+            Role = BuiltInRoles.Admin,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        admin.PasswordHash = hasher.Hash(admin, settings.AdminPassword);
+        db.Users.Add(admin);
+        db.Audit.Add(new AuditEvent { At = DateTimeOffset.UtcNow, Action = "bootstrap.admin", EntityType = "user", EntityId = admin.Id.ToString(), Detail = "First admin created from .env" });
+        await db.SaveChangesAsync();
+    }
+}
+
+app.UseExceptionHandler(errors => errors.Run(async ctx =>
+{
+    var logger = ctx.RequestServices.GetRequiredService<ILogger<Program>>();
+    var error = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+
+    // A malformed request is the client's fault: answer 400 with no internal detail.
+    if (error is Microsoft.AspNetCore.Http.BadHttpRequestException bad)
+    {
+        ctx.Response.StatusCode = bad.StatusCode;
+        await ctx.Response.WriteAsJsonAsync(new { error = "The request could not be read. Check the values and try again." });
+        return;
+    }
+
+    logger.LogError(error, "Unhandled error");
+    ctx.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    await ctx.Response.WriteAsJsonAsync(new { error = "Something went wrong. The details were logged on the server." });
+}));
+
+app.Use(async (ctx, next) =>
+{
+    var h = ctx.Response.Headers;
+    h["X-Content-Type-Options"] = "nosniff";
+    h["X-Frame-Options"] = "DENY";
+    h["Referrer-Policy"] = "no-referrer";
+    h["Permissions-Policy"] = "camera=(), geolocation=(), payment=(), usb=()";
+    h["Cross-Origin-Opener-Policy"] = "same-origin";
+    h["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+        "connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    h["Cache-Control"] = "no-store";
+    await next();
+});
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
+app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+// Decrypt ID tokens in URLs before routing. Explicit UseRouting keeps the rewritten path in effect.
+app.UseMiddleware<SecureIdMiddleware>();
+app.UseRouting();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+app.MapAuthEndpoints();
+app.MapDayEndpoints();      // attendance, daily logs, presentations
+app.MapWorkEndpoints();     // features, bugs, tasks, sprints
+app.MapTextEndpoints();     // text polishing with the local model
+app.MapItemImportEndpoints(); // spreadsheet template and bulk import of features, bugs and enhancements
+app.MapProjectEndpoints();  // projects, members, stages, timeline
+app.MapPortalEndpoints();   // customer portal
+app.MapAdminEndpoints();    // users and roles
+app.MapCustomerEndpoints(); // customer contacts, responsibilities and escalations
+app.MapDashboardEndpoints(); // home page: pending and achieved work, scoped by reporting line
+app.MapCostEndpoints();      // project costs and suppliers
+app.MapClientRecordEndpoints(); // client organisations, contacts, linked projects, project documents and milestones
+app.MapDeliveryEndpoints();    // products, test cases with comments, reminders, workflow check
+app.MapFinanceEndpoints();     // payment schedules and the finance summary
+app.MapCommitteeEndpoints();   // project committee: project manager, end-user manager, beneficiary, sponsor
+app.MapLifecycleEndpoints();   // agile life cycle: move one or many items, with the checklist for each stage
+app.MapInsightEndpoints();  // morning meeting report and productivity analytics, scoped by reporting line
+app.MapReportEndpoints();   // reports and exports
+
+app.Run();
+
+public partial class Program;

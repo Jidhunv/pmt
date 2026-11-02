@@ -1,0 +1,618 @@
+namespace DailyTracker.Api.Data;
+
+// ---------- People and access ----------
+
+public class AppUser
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Username { get; set; } = "";
+    public string Role { get; set; } = BuiltInRoles.Member;   // key of an AppRole
+    public Guid? SupervisorId { get; set; }                   // the person this one reports to; null for the top
+    public string PasswordHash { get; set; } = "";
+    public bool IsActive { get; set; } = true;
+    public int FailedLogins { get; set; }
+    public DateTimeOffset? LockedUntil { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// A role is a named set of permissions. Admins can create roles and choose their permissions.
+public class AppRole
+{
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Permissions { get; set; } = "";     // comma-separated permission keys
+    public bool IsBuiltIn { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public static class BuiltInRoles
+{
+    public const string Admin = "admin";
+    public const string Manager = "manager";
+    public const string Member = "member";
+    public const string Customer = "customer";
+}
+
+public static class Perm
+{
+    public const string LogWork = "log.work";                // write own daily log and present own day
+    public const string ViewTeam = "team.view";             // see the team's day, attendance, tasks and projects
+    public const string ManageAttendance = "attendance.manage"; // close sessions, backdate logs
+    public const string EditWork = "work.edit";             // create and update features, bugs and tasks
+    public const string AssignTasks = "tasks.assign";       // assign tasks to one or more people
+    public const string ManageProjects = "projects.manage"; // projects, deadlines, members, stage owners
+    public const string AnswerStages = "stages.answer";     // fill in a stage questionnaire
+    public const string CompleteStages = "stages.complete"; // mark a stage completed
+    public const string ManageSprints = "sprints.manage";   // sprints, backlog, retrospectives
+    public const string ReportTeam = "reports.team";        // staff performance, bug and feature reports
+    public const string ReportManagement = "reports.management"; // management summary and stage reports
+    public const string Export = "reports.export";          // CSV downloads
+    public const string CustomerMetrics = "customers.metrics"; // customer contact, issue and escalation metrics, granted separately
+    public const string ManageCosts = "costs.manage";        // record project costs and manage suppliers
+    public const string ViewAudit = "audit.view";
+    public const string ManageUsers = "users.manage";
+    public const string ManageRoles = "roles.manage";
+    public const string UsePortal = "portal.use";           // customer portal
+
+    public static readonly string[] All =
+    [
+        LogWork, ViewTeam, ManageAttendance, EditWork, AssignTasks, ManageProjects, AnswerStages, CompleteStages,
+        ManageSprints, ReportTeam, ReportManagement, Export, CustomerMetrics, ManageCosts, ViewAudit, ManageUsers, ManageRoles, UsePortal,
+    ];
+}
+
+// ---------- Projects ----------
+
+public class Project
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public DateOnly? Deadline { get; set; }
+    public Guid? ProductId { get; set; }              // the product this project delivers
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public static class ProjectRoles
+{
+    public const string Owner = "owner";
+    public const string Lead = "lead";
+    public const string Developer = "developer";
+    public const string Tester = "tester";
+    public const string UatApprover = "uat-approver";
+    public const string Observer = "observer";
+    public static readonly string[] All = [Owner, Lead, Developer, Tester, UatApprover, Observer];
+}
+
+// The product list: what the company builds or sells. Projects deliver a product for a client.
+public class Product
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// A test case the testers run. Its result and its forum-style comments are kept in full.
+public class TestCase
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid? ItemId { get; set; }                 // the feature, bug or enhancement it checks
+    public string Title { get; set; } = "";
+    public string Steps { get; set; } = "";           // encrypted
+    public string Expected { get; set; } = "";        // encrypted
+    public string Status { get; set; } = TestStatus.NotRun;
+    public Guid? TestedBy { get; set; }
+    public DateTimeOffset? TestedAt { get; set; }
+    public Guid CreatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public static class TestStatus
+{
+    public const string NotRun = "not-run";
+    public const string Pass = "pass";
+    public const string Fail = "fail";
+    public const string Blocked = "blocked";
+    public static readonly string[] All = [NotRun, Pass, Fail, Blocked];
+}
+
+// One post in a test case's comment thread. A reply points at the post it answers.
+public class TestComment
+{
+    public Guid Id { get; set; }
+    public Guid TestCaseId { get; set; }
+    public Guid? ParentId { get; set; }
+    public Guid UserId { get; set; }
+    public string Text { get; set; } = "";            // encrypted
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// A dated reminder: a deadline, a follow-up, a client meeting, or anything else that needs a date.
+public class Reminder
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid? ClientId { get; set; }
+    public string Title { get; set; } = "";
+    public string Kind { get; set; } = ReminderKinds.Other;
+    public DateTimeOffset DueAt { get; set; }         // stored in UTC
+    public Guid? OwnerId { get; set; }
+    public bool Done { get; set; }
+    public Guid CreatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public static class ReminderKinds
+{
+    public const string Deadline = "deadline";
+    public const string Milestone = "milestone";
+    public const string FollowUp = "follow-up";
+    public const string ClientMeeting = "client-meeting";
+    public const string Other = "other";
+    public static readonly string[] All = [Deadline, Milestone, FollowUp, ClientMeeting, Other];
+}
+
+// A payment the client owes for a project, on a due date. Finance records when it is paid.
+public class PaymentSchedule
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid? ClientId { get; set; }
+    public string Title { get; set; } = "";           // for example "Advance" or "Milestone 2 payment"
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "INR";
+    public DateOnly DueDate { get; set; }
+    public DateOnly? PaidOn { get; set; }
+    public string Notes { get; set; } = "";           // encrypted
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// The client-side committee of one project: who the project manager, end-user manager, beneficiary and sponsor are.
+// It starts as a copy of the client's contacts and can be changed for each project.
+public class CommitteeMember
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid? ContactId { get; set; }              // the client contact it was copied from, if any
+    public string Role { get; set; } = CommitteeRoles.Other;
+    public string Name { get; set; } = "";
+    public string Phone { get; set; } = "";           // encrypted
+    public string Email { get; set; } = "";           // encrypted
+    public DateTimeOffset AddedAt { get; set; }
+}
+
+public static class CommitteeRoles
+{
+    public const string ProjectManager = "project-manager";
+    public const string EndUserManager = "end-user-manager";
+    public const string Beneficiary = "beneficiary";
+    public const string Sponsor = "sponsor";
+    public const string Other = "other";
+    public static readonly string[] All = [ProjectManager, EndUserManager, Beneficiary, Sponsor, Other];
+
+    public static readonly Dictionary<string, string> Labels = new()
+    {
+        [ProjectManager] = "Project manager",
+        [EndUserManager] = "End-user manager",
+        [Beneficiary] = "Beneficiary",
+        [Sponsor] = "Sponsor",
+        [Other] = "Other",
+    };
+}
+
+// A person's responsibility on one project (RACI-style role).
+public class ProjectMember
+{
+    public Guid ProjectId { get; set; }
+    public Guid UserId { get; set; }
+    public string Role { get; set; } = ProjectRoles.Developer;
+    public string Responsibility { get; set; } = "";
+    public DateTimeOffset AddedAt { get; set; }
+}
+
+// Customer users who may open the portal for a project, and what each one is responsible for.
+public class ProjectCustomer
+{
+    public Guid ProjectId { get; set; }
+    public Guid UserId { get; set; }
+    public string Responsibility { get; set; } = "";   // e.g. "Signs off UAT", "Raises day-to-day issues"
+    public Guid? ContactOwnerId { get; set; }          // the team member who keeps in touch with this customer
+}
+
+// Every time the team talks to a customer (call, email, meeting, visit). Summary is encrypted.
+public class CustomerContact
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid CustomerId { get; set; }
+    public Guid StaffId { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string Channel { get; set; } = "call";      // call | email | meeting | visit | portal
+    public string Summary { get; set; } = "";          // encrypted at rest
+}
+
+// Raised when something needs more than the normal team to handle it. Levels: 1 team lead, 2 manager, 3 executive.
+public class Escalation
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid? CustomerId { get; set; }
+    public Guid? ItemId { get; set; }                  // the bug or task it is about, if any
+    public int Level { get; set; } = 1;
+    public string Reason { get; set; } = "";           // encrypted at rest
+    public Guid RaisedBy { get; set; }
+    public DateTimeOffset RaisedAt { get; set; }
+    public Guid? OwnerId { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
+    public string? Resolution { get; set; }            // encrypted at rest
+}
+
+public class ProjectStage
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public int Order { get; set; }
+    public string Key { get; set; } = "";             // matches a StageTemplates entry
+    public string Status { get; set; } = StageStatus.NotStarted;
+    public DateOnly? PlannedStart { get; set; }
+    public DateOnly? PlannedEnd { get; set; }
+    public Guid? OwnerId { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+
+public static class StageStatus
+{
+    public const string NotStarted = "not-started";
+    public const string InProgress = "in-progress";
+    public const string Completed = "completed";
+    public static readonly string[] All = [NotStarted, InProgress, Completed];
+}
+
+// One answer to one question of a stage's questionnaire. Text is encrypted at rest.
+public class StageAnswer
+{
+    public Guid Id { get; set; }
+    public Guid StageId { get; set; }
+    public string QuestionKey { get; set; } = "";
+    public string Value { get; set; } = "";
+    public Guid AnsweredBy { get; set; }
+    public DateTimeOffset AnsweredAt { get; set; }
+}
+
+// ---------- Work: features, bugs, tasks ----------
+
+public static class ItemTypes
+{
+    public const string Feature = "feature";
+    public const string Bug = "bug";
+    public const string Task = "task";
+    public const string Enhancement = "enhancement";  // a requested improvement to something already built
+}
+
+// The agile life cycle of a feature, bug, enhancement or task, in order:
+// requested -> in development -> ready for test -> in test -> delivered -> accepted by the client.
+public static class ItemStatus
+{
+    public const string Open = "open";                  // requested
+    public const string InProgress = "in-progress";     // in development
+    public const string ReadyForTest = "ready-for-test";
+    public const string InTest = "in-test";
+    public const string Fixed = "fixed";                // delivered, awaiting client
+    public const string Done = "done";                  // accepted by the client
+    public static readonly string[] All = [Open, InProgress, ReadyForTest, InTest, Fixed, Done];
+    public static bool IsResolved(string status) => status is Fixed or Done;
+    public static int Order(string status) => Array.IndexOf(All, status);
+}
+
+// A record that the person moving an item answered the checklist for the stage it moved into.
+public class LifecycleAnswer
+{
+    public long Id { get; set; }
+    public Guid ItemId { get; set; }
+    public string ToStatus { get; set; } = "";
+    public string Question { get; set; } = "";
+    public bool Answer { get; set; }
+    public Guid AnsweredBy { get; set; }
+    public DateTimeOffset At { get; set; }
+}
+
+public static class Severities
+{
+    public static readonly string[] All = ["low", "medium", "high", "critical"];
+}
+
+public static class ItemPriorities
+{
+    public static readonly string[] All = ["low", "medium", "high", "urgent"];
+}
+
+public class WorkItem
+{
+    public Guid Id { get; set; }
+    public string Type { get; set; } = ItemTypes.Task;
+    public string Title { get; set; } = "";            // encrypted at rest
+    public string Description { get; set; } = "";      // encrypted at rest
+    public string Reason { get; set; } = "";           // encrypted at rest: why this is being raised
+    public string FixNeeded { get; set; } = "";        // encrypted at rest: what needs to be fixed or changed
+    public string BusinessCase { get; set; } = "";     // encrypted at rest: the value of doing it
+    public string AcceptanceCriteria { get; set; } = ""; // encrypted at rest: how we know it is finished
+    public string StepsToReproduce { get; set; } = ""; // encrypted at rest
+    public string ExpectedResult { get; set; } = "";   // encrypted at rest
+    public string ActualResult { get; set; } = "";     // encrypted at rest
+    public string Environment { get; set; } = "";      // encrypted at rest: where it was seen
+    public string? Priority { get; set; }
+    public Guid? ProjectId { get; set; }
+    public Guid? ParentId { get; set; }                // bug -> feature
+    public Guid? StageId { get; set; }                 // stage the bug was raised in
+    public Guid? SprintId { get; set; }                // null = product backlog
+    public string Status { get; set; } = ItemStatus.Open;
+    public string? Severity { get; set; }
+    public int? StoryPoints { get; set; }
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? DueDate { get; set; }
+    public string Source { get; set; } = "team";       // team | customer
+    public Guid? ReportedBy { get; set; }
+    public Guid CreatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? FixedAt { get; set; }
+}
+
+// A task can have several people working on it. Each assignment records who gave it and when.
+public class ItemAssignee
+{
+    public Guid ItemId { get; set; }
+    public Guid UserId { get; set; }
+    public Guid AssignedBy { get; set; }
+    public DateTimeOffset AssignedAt { get; set; }
+}
+
+// One timestamped step in a task's or bug's life. Every step is recorded, so the report can show
+// how long each stage of the work took. Notes (for example, the client's feedback) are encrypted.
+public class WorkflowEvent
+{
+    public long Id { get; set; }
+    public Guid ItemId { get; set; }
+    public Guid? ProjectId { get; set; }
+    public string Kind { get; set; } = "";
+    public DateTimeOffset At { get; set; }
+    public Guid? ActorId { get; set; }
+    public string Note { get; set; } = "";
+}
+
+public static class WorkflowKinds
+{
+    public const string Assigned = "assigned";
+    public const string Started = "started";
+    public const string Finished = "finished";
+    public const string GivenForTesting = "given-for-testing";
+    public const string Reworked = "reworked";
+    public const string PreProduction = "pre-production";
+    public const string UserAcceptance = "user-acceptance";
+    public const string MovedToProduction = "moved-to-production";
+    public const string ClientConfirmed = "client-confirmed";
+    public const string ClientFeedback = "client-feedback";
+
+    // The order the steps normally happen in. Used to draw the timeline.
+    public static readonly string[] Order =
+    [
+        Assigned, Started, Finished, GivenForTesting, Reworked, PreProduction, UserAcceptance,
+        MovedToProduction, ClientConfirmed, ClientFeedback,
+    ];
+
+    public static readonly Dictionary<string, string> Labels = new()
+    {
+        [Assigned] = "Assigned",
+        [Started] = "Started",
+        [Finished] = "Finished",
+        [GivenForTesting] = "Given for testing",
+        [Reworked] = "Reworked",
+        [PreProduction] = "Pre-production testing",
+        [UserAcceptance] = "User acceptance",
+        [MovedToProduction] = "Moved to production",
+        [ClientConfirmed] = "Client confirmed",
+        [ClientFeedback] = "Client feedback",
+    };
+}
+
+// A dated follow-up note on a task: what was checked, what was agreed, and what happens next.
+public class TaskFollowUp
+{
+    public Guid Id { get; set; }
+    public Guid ItemId { get; set; }
+    public Guid UserId { get; set; }
+    public DateOnly OnDate { get; set; }
+    public string Note { get; set; } = "";             // encrypted at rest
+    public DateOnly? NextFollowUpDate { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// ---------- Sprints ----------
+
+public class Sprint
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public string Name { get; set; } = "";
+    public string Goal { get; set; } = "";             // encrypted at rest
+    public DateOnly StartDate { get; set; }
+    public DateOnly EndDate { get; set; }
+    public string Status { get; set; } = SprintStatus.Planned;
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public static class SprintStatus
+{
+    public const string Planned = "planned";
+    public const string Active = "active";
+    public const string Closed = "closed";
+}
+
+public class Retrospective
+{
+    public Guid Id { get; set; }
+    public Guid SprintId { get; set; }
+    public string WentWell { get; set; } = "";         // encrypted at rest
+    public string NotWorked { get; set; } = "";        // encrypted at rest
+    public string Actions { get; set; } = "";          // encrypted at rest
+    public Guid FacilitatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// ---------- Clients (client organisations) ----------
+
+// A client organisation. Phone, email, website and the description are encrypted at rest.
+public class Client
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Phone { get; set; } = "";           // encrypted
+    public string Email { get; set; } = "";           // encrypted
+    public string Website { get; set; } = "";         // encrypted
+    public string About { get; set; } = "";           // encrypted: what they do
+    public string MainContact { get; set; } = "";     // name of the leader or main contact person
+    public Guid? PortalUserId { get; set; }           // optional: a customer login that sees only this client's projects and issues
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// A person at the client: the contacts and the escalation matrix. Level 1 is the first call, 3 the last.
+public class ClientContact
+{
+    public Guid Id { get; set; }
+    public Guid ClientId { get; set; }
+    public string Name { get; set; } = "";
+    public string Role { get; set; } = "";
+    public string Phone { get; set; } = "";           // encrypted
+    public string Email { get; set; } = "";           // encrypted
+    public int? EscalationLevel { get; set; }         // 1-3, null if not part of the escalation matrix
+}
+
+// A client's link to a project: the period, a short description, and who the project is for.
+public class ClientProject
+{
+    public Guid ClientId { get; set; }
+    public Guid ProjectId { get; set; }
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? EndDate { get; set; }
+    public string ShortDescription { get; set; } = "";
+}
+
+// The project document: what is required, how it will be done. Encrypted at rest.
+public class ProjectDocument
+{
+    public Guid ProjectId { get; set; }
+    public string Requirements { get; set; } = "";
+    public string Approach { get; set; } = "";
+    public string Workflow { get; set; } = "";        // the agreed workflow document, encrypted
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid UpdatedBy { get; set; }
+}
+
+// A dated milestone on the project timeline, with an owner and a status.
+public class ProjectMilestone
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public string Title { get; set; } = "";
+    public DateOnly DueDate { get; set; }
+    public Guid? OwnerId { get; set; }
+    public string Status { get; set; } = "open";      // open | done
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+
+// Who is responsible for what on a project: the team side and the client side.
+public class ResponsibilityItem
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public string Area { get; set; } = "";            // what it is, for example "Payments integration"
+    public Guid? TeamOwnerId { get; set; }
+    public string ClientOwner { get; set; } = "";     // the client-side person responsible
+    public string Notes { get; set; } = "";           // encrypted
+}
+
+// ---------- Costs and suppliers ----------
+
+// A supplier is any outside party a cost can be paid to. Suppliers are created as they are needed, or in advance.
+public class Supplier
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Contact { get; set; } = "";         // encrypted at rest
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// A cost against a project. The category is free text, so each project can use its own names.
+public class ProjectCost
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid? SupplierId { get; set; }
+    public string Category { get; set; } = "";
+    public string Description { get; set; } = "";     // encrypted at rest
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "INR";
+    public DateOnly IncurredOn { get; set; }
+    public Guid RecordedBy { get; set; }
+    public DateTimeOffset RecordedAt { get; set; }
+}
+
+// ---------- Daily work and attendance ----------
+
+public class LogEntry
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public DateOnly Date { get; set; }
+    public string Kind { get; set; } = "work";
+    public Guid? ItemId { get; set; }
+    public decimal Hours { get; set; }
+    public string Text { get; set; } = "";             // encrypted at rest
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public static class LogKinds
+{
+    public const string Work = "work";
+    public const string Fix = "fix";
+    public const string Feature = "feature";
+    public const string Note = "note";
+    public const string Blocker = "blocker";
+    public static readonly string[] All = [Work, Fix, Feature, Note, Blocker];
+}
+
+public class AttendanceSession
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public DateOnly Date { get; set; }
+    public DateTimeOffset LoginAt { get; set; }
+    public DateTimeOffset? LogoutAt { get; set; }
+    public bool AutoClosed { get; set; }
+}
+
+public class PresentationRecord
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public DateOnly Date { get; set; }
+    public Guid MarkedBy { get; set; }
+    public DateTimeOffset MarkedAt { get; set; }
+}
+
+public class AuditEvent
+{
+    public long Id { get; set; }
+    public DateTimeOffset At { get; set; }
+    public Guid? ActorId { get; set; }
+    public string Action { get; set; } = "";
+    public string EntityType { get; set; } = "";
+    public string EntityId { get; set; } = "";
+    public string Detail { get; set; } = "";           // never contains secrets or passwords
+    public string? Ip { get; set; }
+}

@@ -1,0 +1,60 @@
+using Npgsql;
+
+namespace DailyTracker.Api.Config;
+
+// Attendance rules configured from .env (DT_TIMEZONE, DT_LATE_AFTER).
+public sealed record AttendanceRules(TimeZoneInfo Zone, TimeOnly LateAfter);
+
+// Every secret comes from the .env file (or real environment variables). Nothing secret is stored in code or appsettings.
+// Missing values stop the app at startup with a message naming the variable, never the value.
+public sealed record AppSettings(
+    string ConnectionString,
+    string DataKey,
+    string JwtKey,
+    string AdminUsername,
+    string AdminPassword,
+    string TimeZoneId,
+    string LateAfter,
+    int LoginRatePerMinute,
+    string OllamaUrl,
+    string OllamaModel)
+{
+    public static AppSettings FromEnvironment()
+    {
+        var builder = new NpgsqlConnectionStringBuilder
+        {
+            Host = Required("DT_DB_HOST"),
+            Port = int.Parse(Optional("DT_DB_PORT", "5432")),
+            Database = Required("DT_DB_NAME"),
+            Username = Required("DT_DB_USER"),
+            Password = Required("DT_DB_PASSWORD"),
+            SslMode = Enum.Parse<SslMode>(Optional("DT_DB_SSLMODE", "Prefer"), ignoreCase: true),
+        };
+
+        var jwtKey = Required("DT_JWT_KEY");
+        if (jwtKey.Length < 32) throw new InvalidOperationException("DT_JWT_KEY must be at least 32 characters.");
+
+        return new AppSettings(
+            ConnectionString: builder.ConnectionString,
+            DataKey: Required("DT_DATA_KEY"),
+            JwtKey: jwtKey,
+            AdminUsername: Optional("DT_ADMIN_USERNAME", "admin"),
+            AdminPassword: Required("DT_ADMIN_PASSWORD"),
+            TimeZoneId: Optional("DT_TIMEZONE", "Asia/Kolkata"),
+            LateAfter: Optional("DT_LATE_AFTER", "10:00"),
+            LoginRatePerMinute: int.Parse(Optional("DT_LOGIN_RATE_PER_MIN", "10")),
+            OllamaUrl: Optional("DT_OLLAMA_URL", "http://localhost:11434"),
+            OllamaModel: Optional("DT_OLLAMA_MODEL", "gemma4:latest"));
+    }
+
+    private static string Required(string name)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        if (string.IsNullOrWhiteSpace(value))
+            throw new InvalidOperationException($"Missing {name}. Set it in the .env file (see .env.example).");
+        return value;
+    }
+
+    private static string Optional(string name, string fallback) =>
+        Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : fallback;
+}

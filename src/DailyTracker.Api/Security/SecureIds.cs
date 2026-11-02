@@ -1,0 +1,112 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
+
+namespace DailyTracker.Api.Security;
+
+// Every record ID leaves the server as an opaque token, and comes back as a token.
+// A token is one 16-byte block of the GUID encrypted with AES-256 under a key derived from DT_DATA_KEY.
+// Without that key, a token reveals nothing about the record and cannot be guessed or enumerated.
+public sealed class SecureIds
+{
+    private static readonly Regex RawGuid = new(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", RegexOptions.Compiled);
+    private static readonly Regex TokenShape = new("^[A-Za-z0-9_-]{22}$", RegexOptions.Compiled);
+
+    private readonly byte[] _key;
+
+    public SecureIds(string base64DataKey)
+    {
+        var raw = Convert.FromBase64String(base64DataKey);
+        // Derive a separate key for IDs, so the ID scheme never shares a key with field encryption.
+        _key = HMACSHA256.HashData(raw, Encoding.UTF8.GetBytes("dt-id-token-v1"));
+    }
+
+    public string Encode(Guid id)
+    {
+        using var aes = Aes.Create();
+        aes.Key = _key;
+        var block = aes.EncryptEcb(id.ToByteArray(), PaddingMode.None);
+        return Base64Url(block);
+    }
+
+    // Returns null for anything that is not a valid token. Raw GUIDs are deliberately not accepted.
+    public Guid? Decode(string token)
+    {
+        if (!TokenShape.IsMatch(token)) return null;
+        try
+        {
+            var block = Convert.FromBase64String(token.Replace('-', '+').Replace('_', '/') + "==");
+            using var aes = Aes.Create();
+            aes.Key = _key;
+            return new Guid(aes.DecryptEcb(block, PaddingMode.None));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    public static bool LooksLikeRawGuid(string value) => RawGuid.IsMatch(value);
+
+    private static string Base64Url(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
+
+// Converts every Guid in JSON bodies and responses to and from tokens.
+public sealed class SecureGuidJsonConverter(SecureIds ids) : JsonConverter<Guid>
+{
+    public override Guid Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var text = reader.GetString() ?? "";
+        return ids.Decode(text) ?? throw new JsonException("Invalid identifier.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, Guid value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(ids.Encode(value));
+}
+
+// Turns tokens in /api paths and query strings into real IDs before routing, and refuses raw GUIDs.
+// Endpoints keep working with plain IDs internally; only what crosses the wire is encrypted.
+public sealed class SecureIdMiddleware(RequestDelegate next, SecureIds ids)
+{
+    public async Task InvokeAsync(HttpContext ctx)
+    {
+        var path = ctx.Request.Path.Value ?? "";
+        if (path.StartsWith("/api/", StringComparison.Ordinal))
+        {
+            var segments = path.Split('/');
+            for (var i = 0; i < segments.Length; i++)
+            {
+                if (SecureIds.LooksLikeRawGuid(segments[i]))
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+                if (segments[i].Length == 22 && ids.Decode(segments[i]) is { } id)
+                    segments[i] = id.ToString();
+            }
+            ctx.Request.Path = string.Join('/', segments);
+
+            if (ctx.Request.QueryString.HasValue)
+            {
+                var pairs = ctx.Request.Query.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
+                var rewritten = new Dictionary<string, string>();
+                foreach (var (key, value) in pairs)
+                {
+                    if (SecureIds.LooksLikeRawGuid(value))
+                    {
+                        ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                        return;
+                    }
+                    rewritten[key] = value.Length == 22 && ids.Decode(value) is { } q ? q.ToString() : value;
+                }
+                ctx.Request.QueryString = QueryString.Create(rewritten);
+            }
+        }
+        await next(ctx);
+    }
+}
