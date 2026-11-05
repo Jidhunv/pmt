@@ -37,7 +37,7 @@ public static class PortalEndpoints
             .Where(p => Common.VisibleProjectIds(db, me!).Contains(p.Id))
             .OrderBy(p => p.Name).ToListAsync();
         var stages = await db.Stages.ToListAsync();
-        var issues = await db.Items.Where(i => i.Type == ItemTypes.Bug && i.Source == "customer").ToListAsync();
+        var issues = await db.Items.Where(i => i.Type == ItemTypes.Bug && (i.Source == "customer" || i.Source == "client")).ToListAsync();
 
         return Results.Ok(new
         {

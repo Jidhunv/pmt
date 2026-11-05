@@ -18,6 +18,7 @@ public static class ReportEndpoints
         api.MapGet("/features", Features);            // reports.team
         api.MapGet("/daily", Daily);                  // reports.team
         api.MapGet("/velocity", Velocity);            // reports.team
+        api.MapGet("/lead-briefing", LeadBriefingReport); // reports.team
         api.MapGet("/management", Management);        // reports.management
         api.MapGet("/stages", Stages);                // reports.management
         api.MapGet("/customers", Customers);          // reports.management
@@ -143,6 +144,25 @@ public static class ReportEndpoints
         return Results.Ok(new { rows, averageVelocity = average });
     }
 
+    // The lead's briefing for the Development Head: yesterday, today, QA, critical bugs, blockers and the ten controls.
+    private static async Task<IResult> LeadBriefingReport(string? date, Guid? userId, HttpContext ctx, AppDbContext db, AttendanceRules rules)
+    {
+        var (_, deny) = await Common.Require(ctx, db, Perm.ReportTeam);
+        if (deny is not null) return deny;
+
+        var today = Common.ParseDate(date, Common.Today(rules));
+        var yesterday = Insights.PreviousWorkingDay(today);
+        var people = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
+        var names = await db.Projects.ToDictionaryAsync(p => p.Id, p => p.Name);
+        var data = new LeadBriefing.Data(
+            today, yesterday, Insights.DayStartUtc(yesterday, rules.Zone), Insights.DayStartUtc(today, rules.Zone),
+            await db.Items.ToListAsync(), await db.ItemAssignees.ToListAsync(), await db.WorkflowEvents.ToListAsync(),
+            await db.Logs.Where(l => l.Date >= yesterday).ToListAsync(), await db.Projects.ToListAsync(),
+            await db.ProjectMembers.ToListAsync(), await db.Milestones.ToListAsync(), await db.TestCases.ToListAsync(),
+            await db.Releases.ToListAsync(), people, names);
+        return Results.Ok(LeadBriefing.Build(data, userId, userId is { } uid ? people.GetValueOrDefault(uid, "") : null));
+    }
+
     private static async Task<IResult> Management(string? from, string? to, HttpContext ctx, AppDbContext db, AttendanceRules rules)
     {
         var (_, deny) = await Common.Require(ctx, db, Perm.ReportManagement);
@@ -222,7 +242,7 @@ public static class ReportEndpoints
 
         var links = await db.ProjectCustomers.Where(l => projectId == null || l.ProjectId == projectId).ToListAsync();
         var contacts = await db.CustomerContacts.ToListAsync();
-        var issues = await db.Items.Where(i => i.Source == "customer").ToListAsync();
+        var issues = await db.Items.Where(i => i.Source == "customer" || i.Source == "client").ToListAsync();
         var events = await db.WorkflowEvents.ToListAsync();
         var escalations = await db.Escalations.ToListAsync();
         var acceptance = await db.StageAnswers.Where(a => a.QuestionKey == "acceptance").ToListAsync();

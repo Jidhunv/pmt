@@ -39,6 +39,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
     public DbSet<LogEntry> Logs => Set<LogEntry>();
     public DbSet<AttendanceSession> Attendance => Set<AttendanceSession>();
     public DbSet<PresentationRecord> Presentations => Set<PresentationRecord>();
+    public DbSet<OpsCheck> OpsChecks => Set<OpsCheck>();
+    public DbSet<Release> Releases => Set<Release>();
+    public DbSet<DocumentRecord> Documents => Set<DocumentRecord>();
     public DbSet<AuditEvent> Audit => Set<AuditEvent>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -130,6 +133,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
             e.HasKey(x => x.ProjectId);
             e.Property(x => x.Requirements).HasColumnType("text").HasConversion(encrypted);
             e.Property(x => x.Approach).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.BusinessCase).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.TechStack).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.Architecture).HasColumnType("text").HasConversion(encrypted);
         });
 
         b.Entity<ProjectMilestone>(e =>
@@ -256,8 +262,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
         {
             e.ToTable("escalations");
             e.HasKey(x => x.Id);
+            var encryptedNullable = new ValueConverter<string?, string>(
+                plain => cipher.Encrypt(plain ?? ""),
+                stored => cipher.Decrypt(stored));
             e.Property(x => x.Reason).HasColumnType("text").HasConversion(encrypted);
-            e.Property(x => x.Resolution).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.Resolution).HasColumnType("text").HasConversion(encryptedNullable);
             e.HasIndex(x => x.ProjectId);
         });
 
@@ -360,6 +369,37 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
             e.Property(x => x.Hours).HasPrecision(5, 2);
             e.HasIndex(x => new { x.UserId, x.Date });
             e.HasIndex(x => x.ItemId);
+        });
+
+        b.Entity<Release>(e =>
+        {
+            e.ToTable("releases");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DocumentationRef).HasMaxLength(500);
+            e.Property(x => x.RollbackPlan).HasMaxLength(2000);
+            e.Property(x => x.CustomerNotice).HasMaxLength(2000);
+            e.Property(x => x.PostCheckNote).HasMaxLength(2000);
+            e.HasIndex(x => x.ItemId);
+        });
+
+        // Document store: one JSON document per (collection, key), held as jsonb in PostgreSQL.
+        b.Entity<DocumentRecord>(e =>
+        {
+            e.ToTable("documents");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Collection).HasMaxLength(64);
+            e.Property(x => x.Key).HasMaxLength(160);
+            e.Property(x => x.Body).HasColumnType("jsonb");
+            e.HasIndex(x => new { x.Collection, x.Key }).IsUnique();
+        });
+
+        b.Entity<OpsCheck>(e =>
+        {
+            e.ToTable("ops_checks");
+            e.HasKey(x => new { x.Date, x.Key });
+            e.Property(x => x.Key).HasMaxLength(64);
+            e.Property(x => x.Answer).HasMaxLength(16);
+            e.Property(x => x.Notes).HasMaxLength(2000);
         });
 
         b.Entity<AttendanceSession>(e =>

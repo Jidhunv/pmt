@@ -35,6 +35,8 @@ public static class AdminEndpoints
         (Perm.ManageUsers, "Manage users", "Create, edit, deactivate and reset people"),
         (Perm.ManageRoles, "Manage roles", "Create roles and change what they can do"),
         (Perm.UsePortal, "Client portal", "Use the portal for assigned projects only"),
+        (Perm.AnswerOps, "Answer operations checks", "Answer the daily operations, security, backup and DR questions and the standing controls"),
+        (Perm.ApproveReleases, "Approve releases", "Approve a production release. Cannot approve a release you requested or are assigned to"),
     ];
 
     public static void MapAdminEndpoints(this WebApplication app)

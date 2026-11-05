@@ -13,7 +13,7 @@ public static class DefaultRoles
         (BuiltInRoles.Manager, "Manager", "Runs projects and sees management reports. Cannot manage users or roles.",
             [Perm.LogWork, Perm.ViewTeam, Perm.ManageAttendance, Perm.EditWork, Perm.AssignTasks, Perm.ManageProjects,
              Perm.AnswerStages, Perm.CompleteStages, Perm.ManageSprints, Perm.ReportTeam, Perm.ReportManagement,
-             Perm.Export, Perm.ManageCosts, Perm.ViewAudit]),
+             Perm.Export, Perm.ManageCosts, Perm.ViewAudit, Perm.AnswerOps, Perm.ApproveReleases]),
         (BuiltInRoles.Member, "Team member", "Logs their own work, works on tasks and bugs, and sees team reports.",
             [Perm.LogWork, Perm.ViewTeam, Perm.EditWork, Perm.AssignTasks, Perm.AnswerStages, Perm.ReportTeam]),
         (BuiltInRoles.Customer, "Client", "Uses the client portal for their own projects only.",

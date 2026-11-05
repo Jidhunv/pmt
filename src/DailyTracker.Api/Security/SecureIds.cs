@@ -104,7 +104,7 @@ public sealed class SecureIdMiddleware(RequestDelegate next, SecureIds ids)
                     }
                     rewritten[key] = value.Length == 22 && ids.Decode(value) is { } q ? q.ToString() : value;
                 }
-                ctx.Request.QueryString = QueryString.Create(rewritten);
+                ctx.Request.QueryString = QueryString.Create(rewritten.Select(kv => new KeyValuePair<string, string?>(kv.Key, kv.Value)));
             }
         }
         await next(ctx);

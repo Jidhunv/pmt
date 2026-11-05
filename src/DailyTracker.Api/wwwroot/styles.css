@@ -107,6 +107,40 @@ nav .nav-sep { width: 1px; align-self: stretch; margin: 4px 6px; background: var
 nav a.nav-clients { border: 1px solid var(--line-strong); }
 nav a.nav-clients.on { border-color: var(--accent); }
 
+/* Submenus: a title that opens a short list of pages beneath it. */
+nav details.nav-menu { position: relative; }
+nav details.nav-menu > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 500;
+  white-space: nowrap;
+  user-select: none;
+}
+nav details.nav-menu > summary::-webkit-details-marker { display: none; }
+nav details.nav-menu > summary::after { content: " ▾"; font-size: 0.75em; }
+nav details.nav-menu > summary:hover { background: var(--surface-2); color: var(--text); }
+nav details.nav-menu > summary.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+nav .nav-drop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius, 10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+nav .nav-drop a { border-radius: 8px; }
+
 .who {
   margin-left: auto;
   display: flex;
@@ -705,3 +739,12 @@ dialog.modal::backdrop { background: rgba(16, 24, 40, 0.45); }
 .chart-slot:hover .chart-hit { fill: var(--accent-soft); }
 .chart-grid { stroke: var(--line); stroke-width: 1; }
 .chart-label { fill: var(--muted); font-size: 11px; }
+
+/* Operations checks: question, answer and notes on one line that wraps on small screens */
+.ops-row { align-items: center; flex-wrap: wrap; }
+.ops-q { flex: 1 1 320px; }
+
+/* Hover card: recent activity for an item, shown beside the pointer */
+.activity-card { position: absolute; z-index: 50; max-width: 420px; padding: var(--space-3); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); box-shadow: var(--shadow); font-size: 0.85rem; pointer-events: none; }
+.activity-card[hidden] { display: none; }
+.activity-card ul { margin: var(--space-2) 0 0; }

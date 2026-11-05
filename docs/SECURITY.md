@@ -23,6 +23,10 @@ third party is still required before production.
 | Errors | Unhandled errors return a generic message, and the detail is written to the server log only. Malformed requests return 400. | `Program.cs` |
 | Database | Dedicated least-privilege role that owns only its own database. Queries are parameterised through EF Core. | `.env`, migrations |
 | Audit | Logins (success, failure, blocked), logouts, every item, step, log and assignment change, presentation marks, exports, user, role, project, stage, contact and escalation changes, with actor, time and IP. | `Data/Entities.cs`, `Endpoints/*.cs` |
+| Document store | Checklist questions and answers are JSON documents in the `documents` table (`jsonb`), keyed by collection and key. Writes need `projects.manage` (questions) or `stages.answer` / `ops.answer` (answers). Questions are switched off, never deleted, and every change is audited. | `Data/DocumentStore.cs`, `Endpoints/ChecklistEndpoints.cs` |
+| Project document | Business case, tech stack and architecture are encrypted at rest (AES-256-GCM), like the requirements and approach. | `Data/Entities.cs`, `Data/AppDbContext.cs` |
+| AI drafts | Business case and test-case drafts come from the local Ollama model only. Cloud model names are refused. Nothing is saved until a person accepts it. Each draft call is audited with the item ID, never the text. Items outside the user's projects return 404. | `Endpoints/AiEndpoints.cs`, `Services/TextPolisher.cs` |
+| CSV import | Same rules as the Excel import: `work.edit`, 5 MB and 1000 rows, all-or-nothing, every problem listed. The reader handles quoted fields and does not evaluate formulas. | `Services/ItemSheet.cs`, `Endpoints/ItemImportEndpoints.cs` |
 | Dependencies | `dotnet list package --vulnerable --include-transitive` reports no known vulnerable packages at the time of writing. Run it again before each release. | project files |
 
 ## About the encrypted links
@@ -37,7 +41,18 @@ third party is still required before production.
 
 ## Verified by automated tests
 
-`dotnet test DailyTracker.slnx` runs 49 tests against a real PostgreSQL database:
+`dotnet test DailyTracker.slnx` runs 131 tests against a real PostgreSQL database:
+
+- Every API route except login and the health check requires a login (read from the app's routing table, so new routes are checked automatically).
+
+- Epic, story and subtask parent rules; announcements stand alone.
+- CSV reader: quoted fields, doubled quotes, line breaks inside quotes, missing columns refused, unclosed quotes refused.
+- CSV template served; a CSV announcement row imports.
+- Project business case, tech stack and architecture saved and read back.
+- Checklist: master seeded, questions added and switched off, answers validated against the scope, answers kept per day and per project.
+- AI endpoints: items outside the user's reach return 404; with no model running they return 503 and change nothing.
+- AI reply parsing: JSON arrays read from a reply with words around them; capped at 12 cases; unusable replies refused.
+- Forecast arithmetic: median, working days, on track, at risk, more people shorten the forecast.
 
 - Encryption round-trip, random nonces, tampering rejected, wrong key rejected.
 - Encrypted ID tokens: round-trip, stable for one key, different under another key, raw GUIDs refused.
@@ -70,6 +85,14 @@ third party is still required before production.
 
 ## Known limits and recommendations
 
+- **Project workflow (DFD) text is stored without encryption.** The `Workflow` column was added before the other project
+  document fields and is not encrypted. Encrypting it needs a migration that re-encrypts existing rows, because
+  decrypting plain text fails. Do this before real client data is entered into it.
+- **The AI model reads encrypted fields once decrypted**, and sends them to the Ollama server in `DT_OLLAMA_URL`. Keep
+  that server on this machine or the private network, as for Polish text.
+- **Checklist answers are not validated against the project's stage.** Any answer on a project can be given at any
+  time, so the stage gate in the workflow check does not yet read the checklist.
+
 - **TLS:** The app enforces HTTPS redirection and HSTS, but certificate setup depends on the host. Use a trusted certificate in production.
 - **Database TLS:** `DT_DB_SSLMODE` defaults to `Prefer`. Set it to `Require` (or `VerifyFull`) in production.
 - **Session token storage:** the token is kept in `sessionStorage`, so it is cleared when the tab closes but is readable by script. The CSP and output escaping reduce this risk. An HttpOnly cookie design would remove it, at the cost of adding CSRF protection.
@@ -79,6 +102,36 @@ third party is still required before production.
 - **Browser voice input** sends audio to the browser vendor's speech service (Google in Chrome, Microsoft in Edge), so it is outside this application's encryption.
 - **Password change and tokens:** tokens already issued are not revoked when a password changes. They expire within 8 hours, and deactivation takes effect at once.
 - **Client metrics** (contact, issue and escalation figures per client) need the separate `customers.metrics` permission. Only the Administrator has it by default. Granting it is an explicit choice on the Roles page.
+
+## Security review: what was checked and what changed
+
+Checked in this review:
+
+| Check | Method | Result |
+|---|---|---|
+| Known vulnerable packages | `dotnet list package --vulnerable --include-transitive`, API and test projects | None reported |
+| Routes without login | Automated test over the routing table | Only `/api/auth/login` and `/api/health` are anonymous |
+| SQL injection | Search for raw SQL (`FromSql`, `ExecuteSql`) | None; all queries go through EF Core |
+| Hard-coded secrets | Search of source and settings | None; `.env` is git-ignored |
+| Cross-site scripting | Review of the front-end escaping helpers and inline-handler search | Escaped by the shared helpers; no inline handlers, `eval` or `document.write` |
+| Headers and CSP | Response inspection in tests | Present (see the Controls table) |
+| Log content | Log levels and entries from test and browser runs | Only expected entries: EF's first-run migration check, HTTPS port note, one malformed-JSON 400 |
+
+Changed as a result:
+
+- **AI drafts had no rate limit.** They now share the Polish text limit of 30 requests a minute per address.
+- **Entity Framework logged every SQL statement at Information level.** It is now Warning, so SQL text stays out of the logs.
+- **A possible null dereference in the daily log endpoint** (`DayEndpoints`) is now guarded.
+- **Build warnings** (a version conflict between EF Core packages, two test asserts, and nullable mismatches) are cleared. The build has no warnings.
+- **Static files were sent with `no-store`,** so the 200 KB script was downloaded on every page load. They now revalidate with an ETag, so unchanged files return 304.
+
+Still open, for you to decide:
+
+- **`AllowedHosts` is `*`.** Set it to the server's host names before the app is reachable from a network.
+- **The session token is kept in `sessionStorage`.** It is cleared when the tab closes, but any script on the page could read it. The CSP and escaping are the main defence against that.
+- **Response compression is not enabled.** Compressing HTTPS responses that mix secrets with reflected input can leak through BREACH-style attacks. Static files can be compressed safely if needed.
+- **The workflow text column is not encrypted** (see Known limits).
+- **This is not a penetration test.** The automated tests cover known classes of problem. A VAPT is still required (see the checklist below).
 
 ## Before production: VAPT checklist
 

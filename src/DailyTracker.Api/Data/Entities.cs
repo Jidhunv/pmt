@@ -55,11 +55,14 @@ public static class Perm
     public const string ManageUsers = "users.manage";
     public const string ManageRoles = "roles.manage";
     public const string UsePortal = "portal.use";           // customer portal
+    public const string AnswerOps = "ops.answer";           // answer the daily operations and security checks
+    public const string ApproveReleases = "releases.approve"; // approve a production release (never for the release's own developer)
 
     public static readonly string[] All =
     [
         LogWork, ViewTeam, ManageAttendance, EditWork, AssignTasks, ManageProjects, AnswerStages, CompleteStages,
         ManageSprints, ReportTeam, ReportManagement, Export, CustomerMetrics, ManageCosts, ViewAudit, ManageUsers, ManageRoles, UsePortal,
+        AnswerOps, ApproveReleases,
     ];
 }
 
@@ -292,6 +295,12 @@ public static class ItemTypes
     public const string Bug = "bug";
     public const string Task = "task";
     public const string Enhancement = "enhancement";  // a requested improvement to something already built
+    public const string Epic = "epic";                // the bigger picture of a module; holds stories
+    public const string Subtask = "subtask";          // a piece of a story or a task
+    public const string Announcement = "announcement"; // news to the team or client; no build work
+
+    // The hierarchy: an epic holds stories (features); a story sits under an epic and holds subtasks, tasks and bugs.
+    public static readonly string[] All = [Feature, Bug, Task, Enhancement, Epic, Subtask, Announcement];
 }
 
 // The agile life cycle of a feature, bug, enhancement or task, in order:
@@ -509,6 +518,9 @@ public class ProjectDocument
     public string Requirements { get; set; } = "";
     public string Approach { get; set; } = "";
     public string Workflow { get; set; } = "";        // the agreed workflow document, encrypted
+    public string BusinessCase { get; set; } = "";    // why the project is done and what the client needs: encrypted at rest
+    public string TechStack { get; set; } = "";       // the stack the project must build, named by the creator: encrypted at rest
+    public string Architecture { get; set; } = "";    // architecture for .NET Core code and databases: encrypted at rest
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid UpdatedBy { get; set; }
 }
@@ -603,6 +615,47 @@ public class PresentationRecord
     public DateOnly Date { get; set; }
     public Guid MarkedBy { get; set; }
     public DateTimeOffset MarkedAt { get; set; }
+}
+
+// A production release of one delivered item. The release record holds the documentation, rollback plan, customer
+// notice, approval and post-production check. An item reaches production only through a release, never as a plain step.
+public class Release
+{
+    public Guid Id { get; set; }
+    public Guid ItemId { get; set; }
+    public string DocumentationRef { get; set; } = "";  // where the code change is documented (ticket, wiki page, pull request)
+    public string RollbackPlan { get; set; } = "";      // how to undo this release
+    public bool RollbackTested { get; set; }
+    public Guid RequestedBy { get; set; }
+    public DateTimeOffset RequestedAt { get; set; }
+    public string CustomerNotice { get; set; } = "";    // what the customer was told
+    public DateTimeOffset? CustomerNotifiedAt { get; set; }
+    public Guid? ApprovedBy { get; set; }
+    public DateTimeOffset? ApprovedAt { get; set; }
+    public Guid? ReleasedBy { get; set; }
+    public DateTimeOffset? ReleasedAt { get; set; }
+    public Guid? PostCheckedBy { get; set; }
+    public DateTimeOffset? PostCheckedAt { get; set; }
+    public string PostCheckNote { get; set; } = "";
+}
+
+// One answer to a daily operations or security check, for one day. Answers are yes, no or unknown, with optional notes.
+public class OpsCheck
+{
+    public DateOnly Date { get; set; }
+    public string Key { get; set; } = "";              // a key from Config.OpsChecks
+    public string Answer { get; set; } = OpsAnswers.Unknown;
+    public string Notes { get; set; } = "";
+    public Guid AnsweredBy { get; set; }
+    public DateTimeOffset AnsweredAt { get; set; }
+}
+
+public static class OpsAnswers
+{
+    public const string Yes = "yes";
+    public const string No = "no";
+    public const string Unknown = "unknown";
+    public static readonly string[] All = [Yes, No, Unknown];
 }
 
 public class AuditEvent

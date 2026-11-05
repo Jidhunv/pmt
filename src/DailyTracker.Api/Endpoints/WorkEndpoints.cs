@@ -44,6 +44,8 @@ public static class WorkEndpoints
         api.MapGet("/items", ListItems);
         api.MapGet("/items/{id:guid}", GetItem);
         api.MapPost("/items", CreateItem);
+        api.MapGet("/items/search", Search);
+        api.MapGet("/items/{id:guid}/activity", Activity);
         api.MapPatch("/items/{id:guid}", UpdateItem);
         api.MapPost("/items/{id:guid}/steps", AddStep);
         api.MapPost("/items/{id:guid}/follow-ups", AddFollowUp);
@@ -92,7 +94,7 @@ public static class WorkEndpoints
     }
 
     // Each lifecycle step moves the item's status, so the board and the timeline never disagree.
-    private static void ApplyStep(WorkItem item, string kind, DateTimeOffset at)
+    internal static void ApplyStep(WorkItem item, string kind, DateTimeOffset at)
     {
         switch (kind)
         {
@@ -171,7 +173,7 @@ public static class WorkEndpoints
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
 
-        var type = req.Type is ItemTypes.Feature or ItemTypes.Bug or ItemTypes.Task or ItemTypes.Enhancement ? req.Type! : ItemTypes.Task;
+        var type = ItemTypes.All.Contains(req.Type) ? req.Type! : ItemTypes.Task;
         var title = (req.Title ?? "").Trim();
         if (title.Length is 0 or > Common.MaxTitle)
             return Results.BadRequest(new { error = $"Title is required (up to {Common.MaxTitle} characters)." });
@@ -197,6 +199,19 @@ public static class WorkEndpoints
                 return Results.BadRequest(new { error = "A bug can only belong to a feature." });
         }
 
+        // Epic > story (feature) > subtask or task. An epic and an announcement stand on their own.
+        if (type is ItemTypes.Epic or ItemTypes.Announcement && req.ParentId is not null)
+            return Results.BadRequest(new { error = "An epic or an announcement cannot belong to another item." });
+        if (type == ItemTypes.Subtask && req.ParentId is null)
+            return Results.BadRequest(new { error = "A subtask must belong to a story or a task." });
+        if (type is ItemTypes.Feature or ItemTypes.Subtask && req.ParentId is { } above)
+        {
+            var parentItem = await db.Items.FirstOrDefaultAsync(i => i.Id == above);
+            var allowedParents = type == ItemTypes.Feature ? new[] { ItemTypes.Epic } : new[] { ItemTypes.Feature, ItemTypes.Task };
+            if (parentItem is null || !allowedParents.Contains(parentItem.Type))
+                return Results.BadRequest(new { error = type == ItemTypes.Feature ? "A story can only belong to an epic." : "A subtask can only belong to a story or a task." });
+        }
+
         // Assigning someone other than yourself needs the assign permission.
         var assignees = (req.AssigneeIds ?? []).Distinct().ToList();
         if (assignees.Any(a => a != me!.Id) && !await Common.HasPermission(db, me!, Perm.AssignTasks))
@@ -220,8 +235,8 @@ public static class WorkEndpoints
             Environment = req.Environment ?? "",
             Priority = string.IsNullOrEmpty(req.Priority) ? null : req.Priority,
             ProjectId = req.ProjectId,
-            ParentId = type is ItemTypes.Bug or ItemTypes.Enhancement ? req.ParentId : null,
-            Source = req.RequestedByClient == true ? "client" : "team",
+            ParentId = type is ItemTypes.Bug or ItemTypes.Enhancement or ItemTypes.Feature or ItemTypes.Subtask ? req.ParentId : null,
+            Source = req.RequestedByClient == true ? "customer" : "team",
             StageId = req.StageId,
             SprintId = req.SprintId,
             StoryPoints = req.StoryPoints is { } pts ? Math.Clamp(pts, 0, 100) : null,
@@ -327,6 +342,8 @@ public static class WorkEndpoints
             var toRemove = current.Where(c => !wanted.Contains(c.UserId)).ToList();
             if ((toAdd.Count > 0 || toRemove.Count > 0) && !await Common.HasPermission(db, me!, Perm.AssignTasks))
                 return Results.Json(new { error = "Your role cannot assign work." }, statusCode: 403);
+            if ((toAdd.Count > 0 || toRemove.Count > 0) && !await MayReassign(db, me!, item))
+                return Results.Json(new { error = "Only the person working on this, their supervisor, the person who created it, or an administrator can reassign it." }, statusCode: 403);
 
             var names = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
             foreach (var userId in toAdd)
@@ -355,6 +372,68 @@ public static class WorkEndpoints
         return Results.Ok((await Views(db, [item]))[0]);
     }
 
+    // Who may change the people on an item: an administrator; anyone assigned to it or who created it (their own work);
+    // or a supervisor of anyone assigned to it, through the reporting line.
+    private static async Task<bool> MayReassign(AppDbContext db, AppUser me, WorkItem item)
+    {
+        if (me.Role == BuiltInRoles.Admin) return true;
+        var assigned = await db.ItemAssignees.Where(a => a.ItemId == item.Id).Select(a => a.UserId).ToListAsync();
+        if (assigned.Contains(me.Id) || item.CreatedBy == me.Id) return true;
+        var users = await db.Users.ToListAsync();
+        var scope = DailyTracker.Api.Services.Dashboard.Scope(me.Id, false, users);
+        return assigned.Any(a => scope.Contains(a));
+    }
+
+    // Everything recorded against one item, newest first: its timeline steps and every audited change.
+    private static async Task<IResult> Activity(Guid id, HttpContext ctx, AppDbContext db)
+    {
+        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        if (deny is not null) return deny;
+
+        var people = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
+        var steps = await db.WorkflowEvents.Where(e => e.ItemId == id).ToListAsync();
+        var audits = await db.Audit.Where(a => a.EntityId == id.ToString()).ToListAsync();
+        var rows = steps
+            .Select(e => new { at = e.At, who = e.ActorId is { } a ? people.GetValueOrDefault(a, "") : "", what = WorkflowKinds.Labels.GetValueOrDefault(e.Kind, e.Kind), detail = e.Note })
+            .Concat(audits.Select(a => new { at = a.At, who = a.ActorId is { } b ? people.GetValueOrDefault(b, "") : "", what = a.Action, detail = a.Detail }))
+            .OrderByDescending(r => r.at).Take(15).ToList();
+        return Results.Ok(new { rows });
+    }
+
+    // Search across every feature, bug, enhancement and task. Text is decrypted when read, so it is matched in memory.
+    private static async Task<IResult> Search(string? q, string? type, string? status, Guid? projectId, HttpContext ctx, AppDbContext db)
+    {
+        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        if (deny is not null) return deny;
+
+        var term = (q ?? "").Trim();
+        var items = await db.Items
+            .Where(i => (type == null || i.Type == type) && (status == null || i.Status == status) && (projectId == null || i.ProjectId == projectId))
+            .ToListAsync();
+        bool Has(string? text) => text is not null && text.Contains(term, StringComparison.OrdinalIgnoreCase);
+        var matches = items
+            .Where(i => term.Length == 0 || Has(i.Title) || Has(i.Description) || Has(i.AcceptanceCriteria) || Has(i.Reason)
+                || Has(i.FixNeeded) || Has(i.BusinessCase) || Has(i.StepsToReproduce) || Has(i.ExpectedResult) || Has(i.ActualResult) || Has(i.Environment))
+            .OrderBy(i => i.Title).ToList();
+
+        var page = matches.Take(200).ToList();
+        var people = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
+        var projects = await db.Projects.ToDictionaryAsync(p => p.Id, p => p.Name);
+        var ids = page.Select(i => i.Id).ToHashSet();
+        var assignees = (await db.ItemAssignees.ToListAsync()).Where(a => ids.Contains(a.ItemId)).ToLookup(a => a.ItemId, a => a.UserId);
+
+        return Results.Ok(new
+        {
+            total = matches.Count,
+            rows = page.Select(i => new
+            {
+                i.Id, i.Type, i.Title, i.Status, i.Severity, i.DueDate, i.Source,
+                project = i.ProjectId is { } p ? projects.GetValueOrDefault(p, "") : "",
+                assignees = string.Join(", ", assignees[i.Id].Select(u => people.GetValueOrDefault(u, "Former member"))),
+            }),
+        });
+    }
+
     // A timestamped step in the item's life: started, finished, given for testing, reworked, and so on.
     // The time defaults to now. A past time can be entered (not in the future) so late updates still record correctly.
     private static async Task<IResult> AddStep(Guid id, StepRequest req, HttpContext ctx, AppDbContext db)
@@ -366,6 +445,9 @@ public static class WorkEndpoints
         if (item is null) return Results.NotFound();
         if (req.Kind is null || !WorkflowKinds.Order.Contains(req.Kind) || req.Kind == WorkflowKinds.Assigned)
             return Results.BadRequest(new { error = "Unknown step." });
+        // Production is reached only through a release, which has the approval, rollback plan and customer notice.
+        if (req.Kind == WorkflowKinds.MovedToProduction)
+            return Results.BadRequest(new { error = "Use the release process to move work to production." });
 
         var note = (req.Note ?? "").Trim();
         if (note.Length > Common.MaxText) return Results.BadRequest(new { error = "Note is too long." });
@@ -406,6 +488,7 @@ public static class WorkEndpoints
             Id = Guid.NewGuid(), ItemId = id, UserId = me!.Id, OnDate = today, Note = note,
             NextFollowUpDate = next, CreatedAt = DateTimeOffset.UtcNow,
         });
+        Common.Audit(db, ctx, me!.Id, "item.follow-up", "item", id.ToString(), next is null ? "follow-up note" : $"next follow-up {next:yyyy-MM-dd}");
         await db.SaveChangesAsync();
         return Results.Created((string?)null, new { ok = true });
     }

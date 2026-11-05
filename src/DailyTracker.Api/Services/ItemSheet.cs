@@ -151,7 +151,7 @@ public static class ItemSheet
             if (values.Count > 0) ranges[header] = sheet.Range(2, column, values.Count + 1, column);
         }
 
-        Add(Type, ["Feature", "Bug", "Enhancement"]);
+        Add(Type, ["Feature", "Bug", "Enhancement", "Announcement"]);
         Add(Project, choices.Projects);
         Add(Feature, choices.Features);
         Add(Severity, ["Low", "Medium", "High", "Critical"]);
@@ -286,6 +286,85 @@ public static class ItemSheet
             return rows;
         }
     }
+
+    // ---------- CSV: the same columns as the workbook, for people who work in plain text or a CSV export ----------
+
+    public const string CsvContentType = "text/csv";
+
+    // A header row only, with a byte-order mark so Excel opens the accented text correctly.
+    public static byte[] BuildCsvTemplate()
+    {
+        var header = string.Join(",", Columns.Select(c => CsvField(c.Header)));
+        return [.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes(header + "\r\n")];
+    }
+
+    public static List<Row> ReadCsv(byte[] file)
+    {
+        if (file.Length > MaxUploadBytes) throw new UnreadableSheet("The file is too large to import.");
+        var text = System.Text.Encoding.UTF8.GetString(file).TrimStart('﻿');
+        var records = ParseCsv(text);
+        if (records.Count == 0) throw new UnreadableSheet("The CSV file is empty. Use the CSV template.");
+
+        var headers = records[0].Select(h => h.Trim()).ToList();
+        var missing = Columns.Select(c => c.Header).Except(headers).ToList();
+        if (missing.Count > 0)
+            throw new UnreadableSheet($"These columns are missing: {string.Join(", ", missing)}. Use the CSV template.");
+
+        var rows = new List<Row>();
+        for (var r = 1; r < records.Count; r++)
+        {
+            var record = records[r];
+            if (record.All(v => v.Trim().Length == 0)) continue;
+            var values = new Dictionary<string, string>();
+            for (var c = 0; c < headers.Count; c++)
+                values[headers[c]] = c < record.Count ? record[c].Trim() : "";
+            rows.Add(new Row(r + 1, values));
+            if (rows.Count > MaxRows)
+                throw new UnreadableSheet($"The file has more than {MaxRows} rows. Split it into smaller files.");
+        }
+        return rows;
+    }
+
+    // RFC 4180: quoted fields may hold commas, line breaks and doubled quotes.
+    public static List<List<string>> ParseCsv(string text)
+    {
+        var records = new List<List<string>>();
+        var record = new List<string>();
+        var field = new System.Text.StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (quoted)
+            {
+                if (ch == '"' && i + 1 < text.Length && text[i + 1] == '"') { field.Append('"'); i++; }
+                else if (ch == '"') quoted = false;
+                else field.Append(ch);
+                continue;
+            }
+            switch (ch)
+            {
+                case '"': quoted = true; break;
+                case ',': record.Add(field.ToString()); field.Clear(); break;
+                case '\r': break;
+                case '\n':
+                    record.Add(field.ToString()); field.Clear();
+                    records.Add(record); record = new List<string>();
+                    break;
+                default: field.Append(ch); break;
+            }
+        }
+        if (quoted) throw new UnreadableSheet("A quoted field is not closed. Check the quotation marks in the CSV file.");
+        if (field.Length > 0 || record.Count > 0)
+        {
+            record.Add(field.ToString());
+            records.Add(record);
+        }
+        return records;
+    }
+
+    private static string CsvField(string value) =>
+        value.Contains(',') || value.Contains('"') || value.Contains('\n') ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
 
     private static void CheckUnpackedSize(byte[] file)
     {

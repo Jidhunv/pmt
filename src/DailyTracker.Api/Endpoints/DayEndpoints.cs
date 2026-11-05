@@ -130,9 +130,9 @@ public static class DayEndpoints
         var log = new LogEntry
         {
             Id = Guid.NewGuid(),
-            UserId = me.Id,
+            UserId = me!.Id,
             Date = date,
-            Kind = LogKinds.All.Contains(req.Kind) ? req.Kind! : LogKinds.Work,
+            Kind = req.Kind is { } kind && LogKinds.All.Contains(kind) ? kind : LogKinds.Work,
             ItemId = req.ItemId,
             Hours = Math.Clamp(req.Hours ?? 0, 0, 24),
             Text = text,

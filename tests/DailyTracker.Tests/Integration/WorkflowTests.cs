@@ -24,10 +24,8 @@ public class WorkflowTests(AppFixture app) : IClassFixture<AppFixture>
         using var admin = await AdminAsync();
         var projects = await admin.GetStringAsync("/api/projects");
         var me = await admin.GetStringAsync("/api/me");
-        Assert.False(System.Text.RegularExpressions.Regex.IsMatch(projects,
-            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"));
-        Assert.False(System.Text.RegularExpressions.Regex.IsMatch(me,
-            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"));
+        Assert.DoesNotMatch("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", projects);
+        Assert.DoesNotMatch("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", me);
     }
 
     [Fact]

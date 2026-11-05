@@ -12,7 +12,8 @@ public static class ClientRecordEndpoints
         Guid? PortalUserId, bool? ClearPortalAccess);
     public sealed record ContactRequest(string? Name, string? Role, string? Phone, string? Email, int? EscalationLevel);
     public sealed record LinkRequest(Guid? ProjectId, string? StartDate, string? EndDate, string? ShortDescription);
-    public sealed record DocumentRequest(string? Requirements, string? Approach, string? Workflow);
+    public sealed record DocumentRequest(string? Requirements, string? Approach, string? Workflow,
+        string? BusinessCase, string? TechStack, string? Architecture);
     public sealed record MilestoneRequest(string? Title, string? DueDate, Guid? OwnerId, string? Status);
     public sealed record ResponsibilityRequest(string? Area, Guid? TeamOwnerId, string? ClientOwner, string? Notes);
 
@@ -315,6 +316,9 @@ public static class ClientRecordEndpoints
             requirements = doc?.Requirements ?? "",
             approach = doc?.Approach ?? "",
             workflow = doc?.Workflow ?? "",
+            businessCase = doc?.BusinessCase ?? "",
+            techStack = doc?.TechStack ?? "",
+            architecture = doc?.Architecture ?? "",
             updatedAt = doc?.UpdatedAt,
             milestones = milestones.Select(m => new
             {
@@ -343,6 +347,12 @@ public static class ClientRecordEndpoints
         if (e2 is not null) return Results.BadRequest(new { error = e2 });
         var workflow = Clean(req.Workflow, MaxLong, "Workflow", out var e3);
         if (e3 is not null) return Results.BadRequest(new { error = e3 });
+        var businessCase = Clean(req.BusinessCase, MaxLong, "Business case", out var e5);
+        if (e5 is not null) return Results.BadRequest(new { error = e5 });
+        var techStack = Clean(req.TechStack, MaxLong, "Tech stack", out var e6);
+        if (e6 is not null) return Results.BadRequest(new { error = e6 });
+        var architecture = Clean(req.Architecture, MaxLong, "Architecture", out var e7);
+        if (e7 is not null) return Results.BadRequest(new { error = e7 });
 
         var doc = await db.ProjectDocuments.FirstOrDefaultAsync(d => d.ProjectId == id);
         if (doc is null)
@@ -353,6 +363,9 @@ public static class ClientRecordEndpoints
         doc.Requirements = requirements;
         doc.Approach = approach;
         doc.Workflow = workflow;
+        doc.BusinessCase = businessCase;
+        doc.TechStack = techStack;
+        doc.Architecture = architecture;
         doc.UpdatedAt = DateTimeOffset.UtcNow;
         doc.UpdatedBy = me!.Id;
         Common.Audit(db, ctx, me.Id, "project.document.saved", "project", id.ToString());

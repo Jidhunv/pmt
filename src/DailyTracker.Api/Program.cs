@@ -134,7 +134,8 @@ if (!app.Environment.IsDevelopment())
 }
 app.UseHttpsRedirection();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Static files hold no secrets. The browser keeps them but checks with the server each time (ETag), so updates still load.
+app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers["Cache-Control"] = "no-cache" });
 // Decrypt ID tokens in URLs before routing. Explicit UseRouting keeps the rewritten path in effect.
 app.UseMiddleware<SecureIdMiddleware>();
 app.UseRouting();
@@ -161,6 +162,10 @@ app.MapCommitteeEndpoints();   // project committee: project manager, end-user m
 app.MapLifecycleEndpoints();   // agile life cycle: move one or many items, with the checklist for each stage
 app.MapInsightEndpoints();  // morning meeting report and productivity analytics, scoped by reporting line
 app.MapReportEndpoints();   // reports and exports
+app.MapOpsEndpoints();      // daily operations and security checks, and the standing controls
+app.MapReleaseEndpoints();  // production releases: documentation, rollback plan, customer notice, approval and post-check
+app.MapChecklistEndpoints(); // checklist master (document store) and the answers per project and per day
+app.MapAiEndpoints();        // AI drafts from the local model: business case and test cases, saved only when accepted
 
 app.Run();
 

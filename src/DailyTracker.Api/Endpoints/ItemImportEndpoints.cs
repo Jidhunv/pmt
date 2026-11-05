@@ -18,10 +18,11 @@ public static class ItemImportEndpoints
         api.MapPost("/items/import", Import);
     }
 
-    private static async Task<IResult> Template(HttpContext ctx, AppDbContext db)
+    private static async Task<IResult> Template(string? format, HttpContext ctx, AppDbContext db)
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
+        if (format == "csv") return Results.File(ItemSheet.BuildCsvTemplate(), ItemSheet.CsvContentType, "items-template.csv");
 
         var lookups = await Lookups.LoadAsync(db, me!);
         var choices = new ItemSheet.Choices(
@@ -35,7 +36,7 @@ public static class ItemImportEndpoints
     }
 
     // The file is the raw request body. Authentication is a bearer token, so there is no form to forge.
-    private static async Task<IResult> Import(HttpContext ctx, AppDbContext db)
+    private static async Task<IResult> Import(string? format, HttpContext ctx, AppDbContext db)
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
@@ -45,7 +46,7 @@ public static class ItemImportEndpoints
             return Results.BadRequest(new { error = $"The file must be between 1 byte and {ItemSheet.MaxUploadBytes / (1024 * 1024)} MB." });
 
         List<ItemSheet.Row> rows;
-        try { rows = ItemSheet.Read(file); }
+        try { rows = format == "csv" ? ItemSheet.ReadCsv(file) : ItemSheet.Read(file); }
         catch (ItemSheet.UnreadableSheet e) { return Results.BadRequest(new { error = e.Message }); }
         if (rows.Count == 0) return Results.BadRequest(new { error = "The Items sheet has no rows to import." });
 
@@ -77,6 +78,7 @@ public static class ItemImportEndpoints
             features = counts.GetValueOrDefault(ItemTypes.Feature),
             bugs = counts.GetValueOrDefault(ItemTypes.Bug),
             enhancements = counts.GetValueOrDefault(ItemTypes.Enhancement),
+            announcements = counts.GetValueOrDefault(ItemTypes.Announcement),
         });
     }
 
@@ -150,8 +152,8 @@ public static class ItemImportEndpoints
 
             var type = row[ItemSheet.Type].ToLowerInvariant();
             if (row[ItemSheet.Type].Length == 0) Fail(ItemSheet.Type, "This is required.");
-            else if (type is not (ItemTypes.Feature or ItemTypes.Bug or ItemTypes.Enhancement))
-                Fail(ItemSheet.Type, "Must be Feature, Bug or Enhancement.");
+            else if (type is not (ItemTypes.Feature or ItemTypes.Bug or ItemTypes.Enhancement or ItemTypes.Announcement))
+                Fail(ItemSheet.Type, "Must be Feature, Bug, Enhancement or Announcement.");
             var isBug = type == ItemTypes.Bug;
 
             Require(ItemSheet.Title);
@@ -165,7 +167,7 @@ public static class ItemImportEndpoints
                 Require(ItemSheet.ExpectedResult);
                 Require(ItemSheet.ActualResult);
             }
-            else if (type is ItemTypes.Feature or ItemTypes.Enhancement)
+            else if (type is ItemTypes.Feature or ItemTypes.Enhancement or ItemTypes.Announcement)
             {
                 Require(ItemSheet.BusinessCase);
             }

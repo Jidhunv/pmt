@@ -95,6 +95,44 @@ public sealed class TextPolisher(HttpClient http, AppSettings settings, ILogger<
         }
     }
 
+    // Runs the local model with a prompt of its own (business case and test-case drafts). Returns the raw reply,
+    // or null when the model is off, unreachable, or cut off. Nothing is stored here.
+    public async Task<string?> GenerateAsync(string systemPrompt, string userPrompt, int maxTokens, CancellationToken cancel)
+    {
+        if (!IsLocalModel(settings.OllamaModel))
+        {
+            logger.LogWarning("AI drafts are off: DT_OLLAMA_MODEL names a cloud model.");
+            return null;
+        }
+        try
+        {
+            using var response = await http.PostAsJsonAsync("/api/chat", new
+            {
+                model = settings.OllamaModel,
+                stream = false,
+                think = false,
+                keep_alive = "30m",
+                options = new { temperature = 0.3, num_predict = maxTokens },
+                messages = new object[]
+                {
+                    new { role = "system", content = systemPrompt },
+                    new { role = "user", content = userPrompt },
+                },
+            }, cancel);
+            if (!response.IsSuccessStatusCode) return null;
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+            var reply = doc.RootElement.GetProperty("message").GetProperty("content").GetString() ?? "";
+            var why = doc.RootElement.TryGetProperty("done_reason", out var d) ? d.GetString() : null;
+            return why == "length" || reply.Trim().Length == 0 ? null : reply.Trim();
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            logger.LogWarning("Ollama could not be used: {Error}.", e.GetType().Name);
+            return null;
+        }
+    }
+
     private static string? Usable(string reply, string? doneReason)
     {
         var text = reply.Replace("</text>", "").Replace("<text>", "").Trim();

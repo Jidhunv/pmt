@@ -261,6 +261,7 @@ public static class DeliveryEndpoints
             return Results.BadRequest(new { error = "That comment is not on this test case." });
         var comment = new TestComment { Id = Guid.NewGuid(), TestCaseId = id, ParentId = req.ParentId, UserId = me!.Id, Text = text, CreatedAt = DateTimeOffset.UtcNow };
         db.TestComments.Add(comment);
+        Common.Audit(db, ctx, me.Id, "test.comment", "test", id.ToString(), text.Length > 60 ? text[..60] : text);
         await db.SaveChangesAsync();
         return Results.Created((string?)null, new { comment.Id });
     }

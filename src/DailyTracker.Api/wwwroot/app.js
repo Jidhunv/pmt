@@ -399,7 +399,7 @@ async function start() {
   }
   nav.hidden = false;
   logoutBtn.hidden = false;
-  who.textContent = `${me.name} · ${roleName(me.role)}${meta.openSession ? ' · logged in' : ''}`;
+  who.innerHTML = `<a href="#/account" class="who-link">${esc(`${me.name} · ${roleName(me.role)}${meta.openSession ? ' · logged in' : ''}`)}</a>`;
   buildNav();
   await render();
 }
@@ -420,18 +420,20 @@ logoutBtn.onclick = async () => {
 // ---------- Navigation: only the pages this person can use ----------
 const PAGES = [
   { key: 'home', label: 'Dashboard', group: 'My work', show: () => !isCustomer() },
-  { key: 'day', label: 'Today', group: 'My work', show: () => can('log.work') && !isCustomer() },
+  { key: 'day', label: 'My day', group: 'My work', show: () => can('log.work') && !isCustomer() },
   { key: 'tasks', label: 'Tasks', group: 'My work', show: () => can('team.view') },
-  { key: 'products', label: 'Products', group: 'Projects', show: () => can('team.view') },
   { key: 'projects', label: 'Projects', group: 'Projects', show: () => can('team.view') },
-  { key: 'sprints', label: 'Sprints', group: 'Projects', show: () => can('team.view') },
-  { key: 'work', label: 'Features & bugs', group: 'Projects', show: () => can('team.view') },
+  { key: 'work', label: 'Epics, stories & bugs', group: 'Work', show: () => can('team.view') },
+  { key: 'sprints', label: 'Sprints', group: 'Work', show: () => can('team.view') },
+  { key: 'search', label: 'Search items', group: 'Work', show: () => can('team.view') },
   { key: 'team', label: 'Team day', group: 'Team', show: () => can('team.view') },
   { key: 'morning', label: 'Morning report', group: 'Team', show: () => can('reports.team') },
   { key: 'insights', label: 'Insights', group: 'Team', show: () => can('reports.team') },
   { key: 'clients', label: 'Clients', group: 'Clients', show: () => can('team.view') },
-  { key: 'customers', label: 'Client access', group: 'Clients', show: () => can('team.view') },
   { key: 'reports', label: 'Reports', group: 'Reports', show: () => can('reports.team') || can('reports.management') || can('reports.export') },
+  { key: 'products', label: 'Products', group: 'Admin', show: () => can('team.view') },
+  { key: 'customers', label: 'Client access', group: 'Admin', show: () => can('team.view') },
+  { key: 'checklists', label: 'Checklists', group: 'Admin', show: () => can('team.view') },
   { key: 'users', label: 'Users', group: 'Admin', show: () => can('users.manage') },
   { key: 'roles', label: 'Roles', group: 'Admin', show: () => can('roles.manage') },
   { key: 'audit', label: 'Audit trail', group: 'Admin', show: () => can('audit.view') },
@@ -439,14 +441,34 @@ const PAGES = [
   { key: 'account', label: 'My account', group: 'Account', show: () => true },
 ];
 
-// Tabs are drawn in their groups, with a divider between groups, so each area (Clients included) stands apart.
+// The header shows the main areas, and three submenus so it stays on one line: Work, Team and Admin.
+const MAIN_NAV = ['home', 'day', 'tasks', 'projects', 'clients',
+  { menu: 'Work', items: ['work', 'sprints', 'search'] },
+  { menu: 'Team', items: ['team', 'morning', 'insights'] },
+  'reports',
+  { menu: 'Admin', items: ['products', 'customers', 'checklists', 'users', 'roles', 'audit'] },
+  'portal'];
+
 function buildNav() {
-  const shown = PAGES.filter(p => p.show());
-  nav.innerHTML = shown.map((p, i) => {
-    const divider = i > 0 && shown[i - 1].group !== p.group ? '<span class="nav-sep" aria-hidden="true"></span>' : '';
-    return `${divider}<a href="#/${p.key}" data-page="${p.key}" class="${p.group === 'Clients' ? 'nav-clients' : ''}">${esc(p.label)}</a>`;
+  const shown = new Set(PAGES.filter(p => p.show()).map(p => p.key));
+  const link = key => {
+    const p = PAGES.find(x => x.key === key);
+    return `<a href="#/${p.key}" data-page="${p.key}" class="${p.group === 'Clients' ? 'nav-clients' : ''}">${esc(p.label)}</a>`;
+  };
+  nav.innerHTML = MAIN_NAV.map(entry => {
+    if (typeof entry === 'string') return shown.has(entry) ? link(entry) : '';
+    const kids = entry.items.filter(k => shown.has(k));
+    return kids.length ? `<details class="nav-menu"><summary>${esc(entry.menu)}</summary><div class="nav-drop">${kids.map(link).join('')}</div></details>` : '';
   }).join('');
 }
+
+// A submenu closes when a link in it is chosen, or when the person clicks elsewhere.
+nav.addEventListener('click', e => {
+  if (e.target.closest('a')) nav.querySelectorAll('details[open]').forEach(d => { d.open = false; });
+});
+document.addEventListener('click', e => {
+  if (!nav.contains(e.target)) nav.querySelectorAll('details[open]').forEach(d => { d.open = false; });
+});
 
 // ---------- Routing ----------
 function parseRoute() {
@@ -457,8 +479,8 @@ function parseRoute() {
 
 const VIEWS = {
   '': viewHome, home: viewHome, day: viewToday, tasks: viewTasks, item: viewItem, projects: viewProjects, project: viewProject,
-  products: viewProducts,
-  sprints: viewSprints, work: viewWork, team: viewTeam, morning: viewMorning, insights: viewInsights, clients: viewClientList, client: viewClient,
+  products: viewProducts, checklists: viewChecklists,
+  sprints: viewSprints, work: viewWork, team: viewTeam, morning: viewMorning, search: viewSearch, insights: viewInsights, clients: viewClientList, client: viewClient,
   customers: viewCustomers, reports: viewReports,
   users: viewUsers, roles: viewRoles, audit: viewAudit, portal: viewPortal, portalProject: viewPortalProject,
   account: viewAccount,
@@ -474,6 +496,8 @@ async function render() {
   if (isCustomer() && page === 'project') page = 'portalProject';
   if (page === '' && isCustomer()) page = 'portal';
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.page === page || (page === 'item' && a.dataset.page === 'tasks') || (page === 'project' && a.dataset.page === 'projects') || (page === 'client' && a.dataset.page === 'clients') || (page === 'portalProject' && a.dataset.page === 'portal')));
+  // A submenu's title is highlighted while one of its pages is open.
+  nav.querySelectorAll('details.nav-menu').forEach(d => d.querySelector('summary').classList.toggle('on', !!d.querySelector('a.on')));
   const view = VIEWS[page] || viewToday;
   try {
     await view(id, params);
@@ -554,8 +578,26 @@ let sprintsCache = [];
 
 // ---------- Dashboard: the landing page after login ----------
 // Shows only what is assigned to you, or to someone below you in the reporting line.
+// The developer's own view: today's tasks, what was completed yesterday (with the time), and what is still pending.
+function myWorkHtml(w) {
+  const rows = (list, withAt) => {
+    if (!list.length) return empty('Nothing here.');
+    return `<div class="scroll"><table><thead><tr><th>Title</th><th>Project</th><th>Status</th><th>Due</th>${withAt ? '<th>Finished at</th>' : ''}</tr></thead><tbody>
+      ${list.map(i => `<tr><td><a href="#/item/${i.id}">${esc(i.title)}</a>${i.acceptanceCriteria ? `<br><span class="muted">Accept when: ${esc(i.acceptanceCriteria)}</span>` : ''}</td>
+        <td>${esc(i.project)}</td><td>${tag(STATUS[i.status] || i.status)}</td><td>${fmtDate(i.dueDate)}</td>
+        ${withAt ? `<td>${fmtDT(i.at)}</td>` : ''}</tr>`).join('')}
+      </tbody></table></div>`;
+  };
+  return `<section class="card">
+    ${card(`Today's tasks (${w.todayTasks.length})`, rows(w.todayTasks, false))}
+    ${card(`Completed yesterday, ${fmtDate(w.yesterday)} (${w.completedYesterday.length})`, rows(w.completedYesterday, true))}
+    ${card(`Pending (${w.pending.length})`, rows(w.pending, false))}
+  </section>`;
+}
+
 async function viewHome() {
   const d = await api('GET', '/api/dashboard');
+  const mine = await api('GET', '/api/me/work');
   const kindTile = (label, row) => `<div class="kpi">
     <b>${row.pending}</b><span>${esc(label)} pending</span>
     <span class="bar small"><i data-w="${row.percentAchieved}"></i></span>
@@ -570,6 +612,7 @@ async function viewHome() {
   const peopleRows = d.people.map(p => `<tr><td>${esc(p.name)}</td><td>${p.pendingTasks}</td><td>${p.pendingBugs}</td><td>${p.pendingFeatures}</td><td class="${p.overdue ? 'late' : ''}">${p.overdue}</td></tr>`).join('');
 
   app.innerHTML = pageHead(`Welcome, ${me.name}`, `Today is ${fmtDate(d.today)}. Everything below is limited to your own work and the work of people reporting to you.`) + `
+    ${myWorkHtml(mine)}
     <section class="card">
       <h2>Overall: ${overallPct}% achieved</h2>
       <span class="bar"><i data-w="${overallPct}"></i></span>
@@ -595,6 +638,7 @@ async function viewToday() {
   const mine = day.logs.filter(l => l.userId === me.id);
   const presented = day.presented.some(p => p.userId === me.id);
   const myTasks = items.filter(i => i.type === 'task' && i.assignees.some(a => a.userId === me.id) && !['fixed', 'done'].includes(i.status));
+  const work = await api('GET', '/api/me/work');
 
   app.innerHTML = pageHead('My day', 'Check in happens when you log in. Write what you did here, then present your day.') + `
     <section class="card">
@@ -606,6 +650,7 @@ async function viewToday() {
         ? `${tag('Presented', 'ok')} Your day is locked. Ask a manager if something must change.`
         : `<button id="present" class="ghost">Present my day</button> <span class="muted">Locks your log for today.</span>`}</p>
     </section>
+    ${myWorkHtml(work)}
     ${card('Log what you did', logForm())}
     ${card(`My log today (${mine.length})`, logList(mine))}
     ${card(`My open tasks (${myTasks.length})`, myTasks.length ? taskRows(myTasks) : empty('No open tasks are assigned to you.'))}`;
@@ -718,6 +763,7 @@ async function viewItem(id) {
   const parent = item.parentId ? itemById(item.parentId) : null;
   const backLink = item.type === 'task' ? '#/tasks' : item.type === 'bug' ? '#/work?show=bugs' : '#/work?show=features';
   const logs = (await api('GET', `/api/logs?itemId=${id}`)).logs;
+  const releases = (await api('GET', `/api/items/${id}/releases`)).rows;
 
   app.innerHTML = `
     <p><a href="${backLink}">← Back</a></p>
@@ -735,12 +781,146 @@ async function viewItem(id) {
       <p class="muted">Start ${fmtDate(item.startDate)} · Due ${fmtDate(item.dueDate)} · Created ${fmtDT(item.createdAt)}${item.fixedAt ? ` · Finished ${fmtDT(item.fixedAt)}` : ''}</p>
       ${can('work.edit') ? editItemForm(item) : ''}`, false)}
     ${card('Timeline: each step, when it happened, and how long it took', timelineTable(r.timeline) + stepForm(item), '')}
+    ${card('Production release', releasePanel(item, releases))}
+    ${can('work.edit') && item.projectId ? card('AI drafts: business case and test cases', aiPanel(), '') : ''}
     ${item.type === 'task' ? card('Follow-ups', followUpList(r.followUps) + followUpForm(), '') : ''}
     ${item.type === 'feature' && r.bugs.length ? card(`Bugs in this feature (${r.bugs.length})`, bugRows(r.bugs)) : ''}
     ${card('Daily work on this', logList(logs, false))}`;
 
   bindCommon();
   bindItemForms(item);
+  bindReleases(item, releases);
+  if (can('work.edit') && item.projectId) bindAi(item);
+}
+
+// ---------- AI drafts: a business case and test cases, written by the local model and kept only when accepted ----------
+function aiPanel() {
+  return `<p class="muted">The local AI model drafts from this item and the items around it. Nothing is saved until you accept it, so check every draft first.</p>
+    <div class="actions"><button type="button" class="ghost" data-ai-bc>Draft business case</button>
+      <button type="button" class="ghost" data-ai-tc>Draft test cases</button></div>
+    <div data-ai-out></div>`;
+}
+
+function bindAi(item) {
+  const out = $('[data-ai-out]');
+  const bc = $('[data-ai-bc]');
+  const tc = $('[data-ai-tc]');
+  const busy = (button, text) => { button.disabled = true; out.innerHTML = `<p class="muted">${esc(text)}</p>`; };
+
+  bc.onclick = async () => {
+    busy(bc, 'Drafting the business case. The first run can take a minute while the model loads.');
+    try {
+      const { draft } = await api('POST', `/api/ai/items/${item.id}/business-case`);
+      out.innerHTML = `<form class="stack" data-ai-bc-form>
+        ${field('Draft business case: edit it before you use it', `<textarea name="draft" rows="12" maxlength="5000">${esc(draft)}</textarea>`)}
+        <div class="actions"><button>Use this business case</button></div></form>`;
+      onSubmit('[data-ai-bc-form]', async d => api('PATCH', `/api/items/${item.id}`, { businessCase: d.draft }), 'Business case saved');
+    } catch (err) { out.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+    bc.disabled = false;
+  };
+
+  tc.onclick = async () => {
+    busy(tc, 'Drafting test cases. The first run can take a minute while the model loads.');
+    try {
+      const { cases } = await api('POST', `/api/ai/items/${item.id}/test-cases`);
+      out.innerHTML = `<form class="stack" data-ai-tc-form>
+        <p class="muted">Tick the cases to keep. Each one is saved as a test case on this project, linked to this item.</p>
+        ${cases.map((c, n) => `<label class="check"><input type="checkbox" name="pick" value="${n}" checked>
+          <span><b>${esc(c.title)}</b><br><span class="muted">${esc(c.steps.join(' → '))}</span><br><span class="muted">Expected: ${esc(c.expected)}</span></span></label>`).join('')}
+        <div class="actions"><button>Save the ticked cases</button></div></form>`;
+      const form = $('[data-ai-tc-form]');
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const picked = [...form.querySelectorAll('input[name=pick]:checked')].map(i => cases[Number(i.value)]);
+        if (!picked.length) return toast('Tick at least one case.');
+        try {
+          for (const c of picked) {
+            await api('POST', `/api/projects/${item.projectId}/tests`, { title: c.title, steps: c.steps.join('\n'), expected: c.expected, itemId: item.id });
+          }
+          toast(`Saved ${picked.length} test case${picked.length === 1 ? '' : 's'}`);
+          await refresh();
+        } catch (err) { toast(err.message); }
+      };
+    } catch (err) { out.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+    tc.disabled = false;
+  };
+}
+
+const RELEASE_STAGES = {
+  'awaiting-approval': 'Awaiting approval',
+  'ready-to-release': 'Approved, ready to release',
+  'awaiting-post-check': 'In production, post-check pending',
+  complete: 'Released and checked',
+};
+
+// The production release for this item: request, customer notice, approval, release, and post-production check.
+// Each step records its own time.
+function releasePanel(item, releases) {
+  const delivered = ['fixed', 'done'].includes(item.status);
+  const open = releases.some(r => r.stage !== 'complete');
+  const rows = releases.map(r => {
+    const times = [
+      ['Requested', r.requestedAt, `by ${r.requestedBy}`],
+      ['Customer notified', r.customerNotifiedAt, r.customerNotice ? `"${r.customerNotice}"` : ''],
+      ['Approved', r.approvedAt, r.approvedBy ? `by ${r.approvedBy}` : ''],
+      ['Moved to production', r.releasedAt, r.releasedBy ? `by ${r.releasedBy}` : ''],
+      ['Post-production check', r.postCheckedAt, r.postCheckedBy ? `by ${r.postCheckedBy}${r.postCheckNote ? `: ${r.postCheckNote}` : ''}` : ''],
+    ].filter(([, at]) => at).map(([label, at, who]) => `<li><b>${label}</b> <span class="muted">${fmtDT(at)}</span> ${esc(who)}</li>`).join('');
+    const actions = [];
+    if (!r.customerNotifiedAt && !r.releasedAt && can('work.edit')) actions.push(`<form class="stack" data-release-notify="${r.id}">
+      <textarea name="notice" rows="2" maxlength="2000" required placeholder="What the customer was told about this release"></textarea>
+      <div class="actions"><button class="ghost">Record customer notice</button></div></form>`);
+    if (r.stage === 'awaiting-approval' && can('releases.approve')) actions.push(`<div class="actions"><button data-release-approve="${r.id}">Approve release</button></div>`);
+    if (r.stage === 'ready-to-release' && can('work.edit')) actions.push(`<div class="actions"><button data-release-go="${r.id}">Move to production</button></div>`);
+    if (r.stage === 'awaiting-post-check' && can('work.edit')) actions.push(`<form class="stack" data-release-post="${r.id}">
+      <textarea name="note" rows="2" maxlength="2000" placeholder="How it behaved after the release"></textarea>
+      <div class="actions"><button class="ghost">Record post-production check</button></div></form>`);
+    return `<div class="release">
+      <p><b>${esc(RELEASE_STAGES[r.stage] || r.stage)}</b> <span class="muted">requested ${fmtDT(r.requestedAt)}</span></p>
+      <p>Documentation: ${esc(r.documentationRef)}</p>
+      <p>Rollback plan: ${esc(r.rollbackPlan)} ${r.rollbackTested ? tag('tested', 'ok') : tag('not tested')}</p>
+      <ul class="plain">${times}</ul>${actions.join('')}</div>`;
+  }).join('');
+  const request = delivered && can('work.edit') && !open
+    ? `<details><summary>Request a release</summary>
+        <form class="stack" data-release-request>
+          ${field('Documentation reference', '<input name="documentationRef" required maxlength="500" placeholder="Ticket, wiki page or pull request where this change is documented">')}
+          ${field('Rollback plan', '<textarea name="rollbackPlan" rows="2" required maxlength="2000" placeholder="How to undo this release if it goes wrong"></textarea>')}
+          <label class="check"><input type="checkbox" name="rollbackTested"> The rollback plan has been tested</label>
+          <div class="actions"><button>Request release</button></div>
+        </form></details>`
+    : '';
+  const hint = !delivered && !releases.length ? '<p class="muted">Finish the work and get it to QA before it can be released.</p>' : '';
+  return (rows || empty('Not released yet.')) + request + hint;
+}
+
+// Binds the release forms and buttons. Each action refreshes the page so the new time shows straight away.
+function bindReleases(item, releases) {
+  const act = async (fn, done) => {
+    try { await fn(); toast(done); await refresh(); } catch (err) { toast(err.message); }
+  };
+  const request = $('[data-release-request]');
+  if (request) request.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(request));
+    act(() => api('POST', `/api/items/${item.id}/releases`, {
+      documentationRef: d.documentationRef, rollbackPlan: d.rollbackPlan, rollbackTested: !!d.rollbackTested,
+    }), 'Release requested');
+  };
+  $$('[data-release-notify]').forEach(f => f.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    act(() => api('POST', `/api/releases/${f.dataset.releaseNotify}/notify-customer`, { notice: d.notice }), 'Customer notice recorded');
+  });
+  $$('[data-release-approve]').forEach(b => b.onclick = () =>
+    act(() => api('POST', `/api/releases/${b.dataset.releaseApprove}/approve`), 'Release approved'));
+  $$('[data-release-go]').forEach(b => b.onclick = () =>
+    act(() => api('POST', `/api/releases/${b.dataset.releaseGo}/release`), 'Moved to production'));
+  $$('[data-release-post]').forEach(f => f.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    act(() => api('POST', `/api/releases/${f.dataset.releasePost}/post-check`, { note: d.note }), 'Post-production check recorded');
+  });
 }
 
 function briefView(item) {
@@ -756,6 +936,35 @@ function briefFields(type, item = {}) {
 
 const briefValues = (d, type) => Object.fromEntries(
   BRIEF.filter(([, , , only]) => !only || only === type).map(([key]) => [key, d[key] ?? '']));
+
+// Activity on hover: moving the pointer over an item's title in any list shows what has happened to that item.
+const activityCard = document.createElement('div');
+activityCard.className = 'activity-card';
+activityCard.hidden = true;
+document.body.appendChild(activityCard);
+
+document.addEventListener('mouseover', async e => {
+  const link = e.target.closest?.('a[href^="#/item/"]');
+  if (!link) return;
+  const id = link.getAttribute('href').split('/').pop();
+  const box = link.getBoundingClientRect();
+  activityCard.style.top = `${box.bottom + window.scrollY + 6}px`;
+  activityCard.style.left = `${box.left + window.scrollX}px`;
+  activityCard.hidden = false;
+  activityCard.innerHTML = '<span class="muted">Loading activity…</span>';
+  try {
+    const rows = (await api('GET', `/api/items/${id}/activity`)).rows;
+    if (activityCard.hidden) return;
+    activityCard.innerHTML = rows.length
+      ? `<b>Activity</b><ul class="plain">${rows.map(r => `<li><span class="muted">${fmtDT(r.at)}</span> ${esc(r.what)}${r.who ? ` · ${esc(r.who)}` : ''}${r.detail ? `<br><span class="muted">${esc(r.detail)}</span>` : ''}</li>`).join('')}</ul>`
+      : '<span class="muted">No activity yet.</span>';
+  } catch {
+    activityCard.innerHTML = '<span class="muted">Activity is not available.</span>';
+  }
+});
+document.addEventListener('mouseout', e => {
+  if (e.target.closest?.('a[href^="#/item/"]')) activityCard.hidden = true;
+});
 
 // Multi-select dropdown for choosing people. Native details, so no script is needed to open or close it.
 function assigneeDropdown(selectedIds) {
@@ -798,10 +1007,12 @@ function timelineTable(steps) {
 
 function stepForm() {
   if (!can('work.edit')) return '';
+  // Moving to production is done through the production release panel, so it is not offered here.
+  const steps = Object.entries(STEPS).filter(([key]) => key !== 'moved-to-production');
   return `<details class="add-step"><summary>Add a step to the timeline</summary>
     <form class="stack" data-step>
       <div class="grid2">
-        ${field('Step', `<select name="kind">${opts(Object.entries(STEPS))}</select>`)}
+        ${field('Step', `<select name="kind">${opts(steps)}</select>`)}
         ${field('When it happened', '<input type="datetime-local" name="at" title="Leave empty for now">', 'Leave empty for now. Past times are allowed.')}
       </div>
       ${field('Note', '<textarea name="note" rows="2" maxlength="5000" data-voice placeholder="Optional. For client feedback, write what they said."></textarea>')}
@@ -926,6 +1137,120 @@ async function viewProducts() {
   });
 }
 
+// ---------- Checklists: the master of questions, and the answers per project and per day ----------
+const CHECK_STATUS = { 'not-answered': ['Not answered', 'muted'], attention: ['Needs follow-up', 'bad'], ok: ['Done', 'good'] };
+
+async function viewChecklists() {
+  const params = parseRoute().params;
+  const data = await api('GET', '/api/checklists/questions');
+  const areas = data.areas;
+  const questions = data.questions;
+  const canManage = can('projects.manage');
+  const projectId = params.get('project') || projects[0]?.id || '';
+  const day = params.get('date') || '';
+
+  const masterRows = areas.map(a => {
+    const qs = questions.filter(q => q.area === a.key);
+    return `<h3>${esc(a.label)} <span class="muted">· ${a.scope === 'day' ? 'answered each day' : 'answered per project'}</span></h3>
+      ${qs.length ? `<div class="scroll"><table><thead><tr><th>Question</th><th>Status</th><th></th></tr></thead><tbody>
+        ${qs.map(q => `<tr><td><b>${esc(q.text)}</b>${q.hint ? `<div class="muted">${esc(q.hint)}</div>` : ''}</td>
+          <td>${q.active ? '<span class="tag">On</span>' : '<span class="muted">Switched off</span>'}</td>
+          <td class="nowrap">${canManage ? `<button class="link" data-edit-q="${esc(q.key)}">edit</button> · <button class="link" data-toggle-q="${esc(q.key)}" data-on="${q.active ? '0' : '1'}">${q.active ? 'switch off' : 'switch on'}</button>` : ''}</td></tr>`).join('')}
+        </tbody></table></div>` : empty('No questions in this area yet.')}`;
+  }).join('');
+
+  app.innerHTML = pageHead('Checklists', 'The questions to answer at each stage. The master can be added to at any time; switched-off questions keep their history.') + `
+    ${canManage ? collapsible('Add a question', `<form class="stack" data-new-q>
+      <div class="grid2">
+        ${field('Area', `<select name="area" required>${areas.map(a => `<option value="${a.key}">${esc(a.label)}</option>`).join('')}</select>`)}
+        ${field('Question', '<input name="text" required minlength="5" maxlength="500">')}
+      </div>
+      ${field('Hint for the person answering (optional)', '<input name="hint" maxlength="500">')}
+      <div class="actions"><button>Add question</button></div></form>`, false) : ''}
+    ${collapsible('Question master', masterRows, true)}
+    ${card('Project checklist', `<form class="row" data-pick-project><label class="lbl">Project</label>
+        <select name="project">${projects.map(p => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></form>
+      <div id="project-answers">${projectId ? '' : empty('No project yet.')}</div>`)}
+    ${card('Morning brief checklist', `<form class="row" data-pick-day><label class="lbl">Day</label>
+        <input type="date" name="date" value="${esc(day)}"></form>
+      <div id="day-answers"></div>`)}`;
+
+  if (canManage) {
+    onSubmit('[data-new-q]', async d => { await api('POST', '/api/checklists/questions', { area: d.area, text: d.text, hint: d.hint || '' }); }, 'Question added');
+    $$('[data-edit-q]').forEach(b => b.onclick = () => {
+      const q = questions.find(x => x.key === b.dataset.editQ);
+      if (q) questionModal(q, areas);
+    });
+    $$('[data-toggle-q]').forEach(b => b.onclick = async () => {
+      try {
+        await api('PATCH', `/api/checklists/questions/${b.dataset.toggleQ}`, { active: b.dataset.on === '1' });
+        toast('Saved');
+        await render();
+      } catch (err) { toast(err.message); }
+    });
+  }
+  $('[data-pick-project] select').onchange = e => { location.hash = `#/checklists?project=${e.target.value}${day ? `&date=${day}` : ''}`; };
+  $('[data-pick-day] input').onchange = e => { location.hash = `#/checklists?project=${projectId}&date=${e.target.value}`; };
+
+  if (projectId) await renderAnswers($('#project-answers'), 'project', projectId);
+  await renderAnswers($('#day-answers'), 'day', day);
+}
+
+// Draws the questions for one scope with Yes / No / Not applicable, saved as each one is answered.
+// scope 'project' uses the project id; scope 'day' uses the date (empty means the previous working day).
+async function renderAnswers(host, scope, target) {
+  if (!host) return;
+  const readPath = scope === 'project'
+    ? `/api/checklists/projects/${target}/answers`
+    : `/api/checklists/day/answers${target ? `?date=${target}` : ''}`;
+  const data = await api('GET', readPath);
+  const rows = data.rows;
+  const writable = scope === 'project' ? can('stages.answer') : can('ops.answer');
+  const writePath = (key) => scope === 'project'
+    ? `/api/checklists/projects/${target}/answers/${key}`
+    : `/api/checklists/day/answers/${key}${data.date ? `?date=${data.date}` : ''}`;
+  const attention = rows.filter(r => r.status === 'attention').length;
+  const open = rows.filter(r => r.status === 'not-answered').length;
+
+  host.innerHTML = rows.length ? `<p class="muted">${attention ? `${attention} need follow-up. ` : ''}${open ? `${open} not answered yet.` : 'All answered.'}</p>
+    <div class="scroll"><table><thead><tr><th>Question</th><th>Answer</th><th>Notes</th><th>Status</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td><b>${esc(r.text)}</b>${r.hint ? `<div class="muted">${esc(r.hint)}</div>` : ''}</td>
+      <td class="nowrap">${['yes', 'no', 'na'].map(v => `<label class="inline"><input type="radio" name="a-${r.key}" value="${v}" ${r.answer === v ? 'checked' : ''} ${writable ? '' : 'disabled'}> ${v === 'na' ? 'N/A' : v === 'yes' ? 'Yes' : 'No'}</label>`).join(' ')}</td>
+      <td><input data-note="${r.key}" value="${esc(r.notes)}" maxlength="2000" ${writable ? '' : 'disabled'}></td>
+      <td>${tag(CHECK_STATUS[r.status][0])}${r.answeredBy ? `<div class="muted">${esc(r.answeredBy)}</div>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : empty('No questions for this checklist yet.');
+
+  if (!writable) return;
+  const save = async (key, answer, notes) => {
+    try {
+      await api('PUT', writePath(key), { answer, notes });
+      toast('Saved');
+      await render();
+    } catch (err) { toast(err.message); }
+  };
+  host.querySelectorAll('input[type=radio]').forEach(r => r.onchange = () => {
+    const key = r.name.slice(2);
+    const note = host.querySelector(`[data-note="${key}"]`).value;
+    save(key, r.value, note);
+  });
+  host.querySelectorAll('[data-note]').forEach(n => n.onchange = () => {
+    const key = n.dataset.note;
+    const answer = host.querySelector(`input[name="a-${key}"]:checked`)?.value;
+    if (answer) save(key, answer, n.value);
+    else toast('Choose yes, no or N/A first.');
+  });
+}
+
+// Edit one question's text, hint and area. Switching a question off is the toggle on the row.
+function questionModal(q, areas) {
+  return openModal('Edit question', `
+    ${field('Area', `<select name="area">${areas.map(a => `<option value="${a.key}" ${a.key === q.area ? 'selected' : ''}>${esc(a.label)}</option>`).join('')}</select>`)}
+    ${field('Question', `<input name="text" required minlength="5" maxlength="500" value="${esc(q.text)}">`)}
+    ${field('Hint', `<input name="hint" maxlength="500" value="${esc(q.hint || '')}">`)}`,
+    'Save question',
+    async d => api('PATCH', `/api/checklists/questions/${q.key}`, { area: d.area, text: d.text, hint: d.hint || '' }));
+}
+
 // Edit a product's name and description. The project links stay as they are.
 function productModal(p) {
   return openModal('Edit product', `
@@ -990,11 +1315,12 @@ function projectLifecycleBar(stages) {
 
 // ---------- One project: everything about it in collapsible sections ----------
 async function viewProject(id) {
-  const [detail, timeline, report, doc] = await Promise.all([
+  const [detail, timeline, report, doc, forecast] = await Promise.all([
     api('GET', `/api/projects/${id}`),
     api('GET', `/api/projects/${id}/timeline`),
     api('GET', `/api/projects/${id}/report`),
     api('GET', `/api/projects/${id}/document`),
+    api('GET', `/api/projects/${id}/forecast`),
   ]);
   const p = detail.project;
   const customerList = (await api('GET', '/api/customers')).customers;
@@ -1016,6 +1342,7 @@ async function viewProject(id) {
     ${projectLifecycleBar(detail.stages)}
     ${collapsible('Overview and deadline', overviewBlock(p, canManage), true)}
     ${collapsible('Timeline chart', timelineChart(timeline), true, 'stages and tasks against the deadline')}
+    ${collapsible('Forecast from real effort', forecastBlock(forecast), true, 'updates as work is finished, added or delayed')}
     ${collapsible('Team and responsibilities', teamBlock(detail, canManage), true)}
     ${collapsible('Clients', clientRecordsBlock(id, detail.clients || [], clientRecords, canManage), true, 'linked client organisations')}
     ${collapsible('Portal logins: who sees this project in the portal', customerBlock(id, detail, customerList, projectCustomers, canManage), false)}
@@ -1027,6 +1354,7 @@ async function viewProject(id) {
     ${collapsible('Client requirements and feature requests', requirementsBlock(id, projectItems, can('work.edit')), true, 'each feature, with its bugs and enhancements')}
     ${collapsible('Stage board: move features, bugs and enhancements through the life cycle', lifecycleBoard(projectItems, lifecycle), true, 'tick one or many, then answer the checklist')}
     ${collapsible('Product and features', `${productBlock(detail.project.productId, detail.project.productId, delivery.products, can('projects.manage'))}${featureBlock(delivery.features)}`, true, 'what this project builds')}
+    ${collapsible('Epics, stories and subtasks', hierarchyBlock(projectItems), true, 'epic for each module, stories under it, subtasks under each story')}
     ${collapsible('Workflow check: is the project ready to move on?', workflowBlock(delivery.workflow), true)}
     ${collapsible('Test cases: testers check each case and discuss it', `${await testBlock(delivery)}${can('work.edit') ? collapsible('Add a test case', testFormHtml(items.filter(i => i.projectId === id)), false) : ''}`, true, `${delivery.tests.summary.total} cases`)}
     ${collapsible('Reminders and client meetings', reminderBlock(delivery.reminders, can('work.edit')), true, 'deadlines, follow-ups and meetings')}
@@ -1038,6 +1366,19 @@ async function viewProject(id) {
   bindLifecycle(id);
   bindDocument(id);
   bindProjectForms(id, detail);
+}
+
+// The project's finish date, worked out from how long finished work of each type has really taken.
+function forecastBlock(f) {
+  const status = { 'on-track': tag('On track', 'ok'), 'at-risk': tag('At risk', 'late'), 'no-deadline': tag('No deadline set') }[f.status] || '';
+  const margin = f.status === 'at-risk' ? ` · ${-f.slackDays} working days late`
+    : f.status === 'on-track' && f.project.deadline ? ` · ${f.slackDays} working days to spare` : '';
+  return `<p>${status} Forecast finish <b>${fmtDate(f.finish)}</b>${f.project.deadline ? ` against the deadline ${fmtDate(f.project.deadline)}` : ''}${margin}.</p>
+    <p class="muted">${f.remainingDays} working days of work left, shared by ${f.team} developer${f.team === 1 ? '' : 's'} and lead${f.team === 1 ? '' : 's'}.
+      Based on ${f.historyItems} finished item${f.historyItems === 1 ? '' : 's'} from the last year.</p>
+    ${f.byType.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th class="num">Open</th><th class="num">Typical working days each</th><th class="num">Based on finished items</th></tr></thead><tbody>
+      ${f.byType.map(r => `<tr><td>${esc(TYPE_LABEL[r.type] || r.type)}</td><td class="num">${r.open}</td><td class="num">${r.typicalDays}</td>
+        <td class="num">${r.basedOn || 'none yet: 3 days assumed'}</td></tr>`).join('')}</tbody></table></div>` : empty('No open work to forecast.')}`;
 }
 
 function daysLabel(deadline) {
@@ -1492,54 +1833,104 @@ function backlogTable(list, sprints) {
 }
 
 // ---------- Features and bugs ----------
+// Labels for the work types. A "feature" is shown as a story: the unit that is built, under an epic.
+const TYPE_LABEL = { epic: 'Epic', feature: 'Story', bug: 'Bug', enhancement: 'Enhancement', task: 'Task', subtask: 'Subtask', announcement: 'Announcement' };
+
 async function viewWork(_, params) {
-  const show = params.get('show') || 'features';
+  const show = params.get('show') || 'epics';
+  const epics = items.filter(i => i.type === 'epic');
   const features = items.filter(i => i.type === 'feature');
   const bugs = items.filter(i => i.type === 'bug');
   const enhancements = items.filter(i => i.type === 'enhancement');
-  const featureRows = `<div class="scroll"><table><thead><tr><th>Feature</th><th>Project</th><th>Status</th><th>Bugs</th><th>Open bugs</th></tr></thead><tbody>
-    ${features.map(f => {
-      const mine = bugs.filter(b => b.parentId === f.id);
-      const open = mine.filter(b => !['fixed', 'done'].includes(b.status)).length;
-      return `<tr><td><a href="#/item/${f.id}">${esc(f.title)}</a></td><td>${esc(projectName(f.projectId))}</td>
-        <td>${tag(STATUS[f.status] || f.status)}</td><td>${mine.length}</td><td>${open}</td></tr>`;
-    }).join('') || '<tr><td colspan="5" class="muted">No features yet.</td></tr>'}</tbody></table></div>`;
+  const announcements = items.filter(i => i.type === 'announcement');
+  const formType = { epics: 'epic', features: 'feature', bugs: 'bug', enhancements: 'enhancement', announcements: 'announcement' }[show] || 'feature';
+  const tabs = [['epics', 'Epics', epics.length], ['features', 'Stories', features.length], ['bugs', 'Bugs', bugs.length],
+    ['enhancements', 'Enhancements', enhancements.length], ['announcements', 'Announcements', announcements.length]];
 
-  app.innerHTML = pageHead('Features and bugs', 'A feature is what the client gets. A bug belongs to a feature, and every fix is recorded on its timeline.') + `
-    <div class="tabs"><a href="#/work?show=features" class="${show === 'features' ? 'on' : ''}">Features (${features.length})</a>
-      <a href="#/work?show=bugs" class="${show === 'bugs' ? 'on' : ''}">Bugs (${bugs.length})</a>
-      <a href="#/work?show=enhancements" class="${show === 'enhancements' ? 'on' : ''}">Enhancements (${enhancements.length})</a></div>
-    ${can('work.edit') ? collapsible('Import from Excel', importPanel(), false, 'Add many features, bugs and enhancements at once') : ''}
-    ${can('work.edit') ? collapsible(`New ${show === 'bugs' ? 'bug' : show === 'enhancements' ? 'enhancement' : 'feature'}`, newItemForm(show === 'bugs' ? 'bug' : show === 'enhancements' ? 'enhancement' : 'feature'), true) : ''}
-    ${show === 'bugs' ? card('All bugs', bugRows(bugs)) : show === 'enhancements' ? card('All enhancements', taskRows(enhancements)) : card('All features', featureRows)}`;
+  const body = show === 'bugs' ? card('All bugs', bugRows(bugs))
+    : show === 'enhancements' ? card('All enhancements', taskRows(enhancements))
+    : show === 'announcements' ? card('All announcements', taskRows(announcements))
+    : show === 'features' ? card('All stories', storyRows(features, items))
+    : card('All epics', epicRows(epics, features, items));
+
+  app.innerHTML = pageHead('Epics, stories and bugs', 'An epic is the bigger picture of a module. A story is what gets built, with subtasks and tasks under it. A bug belongs to a story.') + `
+    <div class="tabs">${tabs.map(([k, l, n]) => `<a href="#/work?show=${k}" class="${k === show ? 'on' : ''}">${l} (${n})</a>`).join('')}</div>
+    ${can('work.edit') ? collapsible('Import a file', importPanel(), false, 'CSV or Excel: many items at once') : ''}
+    ${can('work.edit') ? collapsible(`New ${TYPE_LABEL[formType].toLowerCase()}`, newItemForm(formType), true) : ''}
+    ${can('work.edit') && show === 'features' ? collapsible('New subtask under a story or task', newItemForm('subtask'), false) : ''}
+    ${body}`;
 
   bindCommon();
-  onSubmit('[data-new-item]', async d => {
+  const submitNewItem = async d => {
     await api('POST', '/api/items', {
       type: d.type, title: d.title, description: d.description, projectId: d.projectId || null,
       parentId: d.parentId || null, severity: d.severity || null, assigneeIds: [me.id],
       ...briefValues(d, d.type), priority: d.priority || null,
     });
-  }, 'Saved');
+  };
+  // Each form has its own id, so the subtask form and the type form on this page both submit.
+  onSubmit(`#new-item-${formType}`, submitNewItem, 'Saved');
+  if (show === 'features') onSubmit('#new-item-subtask', submitNewItem, 'Saved');
   bindImport();
 }
 
+// Stories as a table, with the epic each one sits under and how many subtasks and bugs it has.
+function storyRows(features, all) {
+  if (!features.length) return empty('No stories yet.');
+  return `<div class="scroll"><table><thead><tr><th>Story</th><th>Epic</th><th>Project</th><th>Status</th><th>Subtasks</th><th>Bugs</th><th>Open bugs</th></tr></thead><tbody>
+    ${features.map(f => {
+      const epic = f.parentId ? all.find(i => i.id === f.parentId) : null;
+      const subs = all.filter(i => i.parentId === f.id && i.type === 'subtask').length;
+      const mine = all.filter(i => i.parentId === f.id && i.type === 'bug');
+      const open = mine.filter(b => !['fixed', 'done'].includes(b.status)).length;
+      return `<tr><td><a href="#/item/${f.id}">${esc(f.title)}</a></td><td>${epic ? esc(epic.title) : '<span class="muted">No epic</span>'}</td>
+        <td>${esc(projectName(f.projectId))}</td><td>${tag(STATUS[f.status] || f.status)}</td><td>${subs}</td><td>${mine.length}</td><td>${open}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+
+// Epics as a table, with the number of stories under each.
+function epicRows(epics, features) {
+  if (!epics.length) return empty('No epics yet. An epic groups the stories of one module.');
+  return `<div class="scroll"><table><thead><tr><th>Epic</th><th>Project</th><th>Status</th><th>Stories</th></tr></thead><tbody>
+    ${epics.map(e => `<tr><td><a href="#/item/${e.id}">${esc(e.title)}</a></td><td>${esc(projectName(e.projectId))}</td>
+      <td>${tag(STATUS[e.status] || e.status)}</td><td>${features.filter(f => f.parentId === e.id).length}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// The epic > story > subtask tree for one project, shown on the project page.
+function hierarchyBlock(projectItems) {
+  const epics = projectItems.filter(i => i.type === 'epic');
+  const stories = projectItems.filter(i => i.type === 'feature');
+  const subtasks = projectItems.filter(i => i.type === 'subtask');
+  if (!epics.length && !stories.length) return empty('No epics or stories yet. Add an epic for each module, then the stories under it.');
+  const line = i => `<a href="#/item/${i.id}">${esc(i.title)}</a> ${tag(STATUS[i.status] || i.status, ['fixed', 'done'].includes(i.status) ? 'ok' : '')}`;
+  const storyTree = (story) => {
+    const subs = subtasks.filter(s => s.parentId === story.id);
+    return `<li>${line(story)}${subs.length ? `<ul class="plain">${subs.map(s => `<li>${line(s)}</li>`).join('')}</ul>` : ''}</li>`;
+  };
+  const orphans = stories.filter(s => !s.parentId || !epics.some(e => e.id === s.parentId));
+  return `<ul class="plain">${epics.map(e => {
+    const mine = stories.filter(s => s.parentId === e.id);
+    return `<li><b>Epic:</b> ${line(e)}${mine.length ? `<ul class="plain">${mine.map(storyTree).join('')}</ul>` : '<p class="muted">No stories under this epic yet.</p>'}</li>`;
+  }).join('')}${orphans.length ? `<li><b>Stories without an epic</b><ul class="plain">${orphans.map(storyTree).join('')}</ul></li>` : ''}</ul>`;
+}
+
 function importPanel() {
-  return `<p class="muted">Download the template, fill in one row per item, and import it here. If any row has a problem, nothing is saved and every problem is listed below.</p>
-    <div class="actions"><button type="button" class="ghost" data-template>Download template</button></div>
+  return `<p class="muted">Download a template, fill in one row per item, and import it here. Use the Excel template for dropdown lists, or the CSV template for plain text. If any row has a problem, nothing is saved and every problem is listed below.</p>
+    <div class="actions"><button type="button" class="ghost" data-template="xlsx">Download Excel template</button>
+      <button type="button" class="ghost" data-template="csv">Download CSV template</button></div>
     <form class="stack" data-import>
-      ${field('Filled-in template', '<input type="file" name="file" accept=".xlsx" required>', 'An .xlsx file of up to 5 MB and 1000 rows.')}
+      ${field('Filled-in file', '<input type="file" name="file" accept=".xlsx,.csv" required>', 'An .xlsx or .csv file of up to 5 MB and 1000 rows.')}
       <div class="actions"><button>Import</button></div>
     </form>
     <div data-import-result></div>`;
 }
 
 function bindImport() {
-  const template = $('[data-template]');
-  if (template) template.onclick = async () => {
-    try { await download('/api/items/template', 'items-template.xlsx'); }
+  $$('[data-template]').forEach(b => b.onclick = async () => {
+    const csv = b.dataset.template === 'csv';
+    try { await download(`/api/items/template${csv ? '?format=csv' : ''}`, csv ? 'items-template.csv' : 'items-template.xlsx'); }
     catch (err) { toast(err.message); }
-  };
+  });
   const form = $('[data-import]');
   if (!form) return;
   form.onsubmit = async e => {
@@ -1548,9 +1939,11 @@ function bindImport() {
     const button = $('button', form);
     button.disabled = true;
     try {
-      const { ok, data } = await upload('/api/items/import', form.elements.file.files[0]);
+      const file = form.elements.file.files[0];
+      const csv = /\.csv$/i.test(file.name);
+      const { ok, data } = await upload(`/api/items/import${csv ? '?format=csv' : ''}`, file);
       if (ok) {
-        toast(`Imported ${data.created}: ${data.features} features, ${data.bugs} bugs, ${data.enhancements} enhancements`);
+        toast(`Imported ${data.created}: ${data.features} stories, ${data.bugs} bugs, ${data.enhancements} enhancements, ${data.announcements} announcements`);
         await refresh();
         return;
       }
@@ -1565,11 +1958,15 @@ function bindImport() {
 
 function newItemForm(type) {
   const features = items.filter(i => i.type === 'feature');
-  return `<form class="stack" data-new-item>
+  const epics = items.filter(i => i.type === 'epic');
+  const parents = items.filter(i => i.type === 'feature' || i.type === 'task');
+  return `<form class="stack" data-new-item id="new-item-${type}">
     <input type="hidden" name="type" value="${type}">
     <div class="grid3">
       ${field('Project', `<select name="projectId" required>${opts(projects.map(p => [p.id, p.name]), '', 'Choose...')}</select>`)}
-      ${type === 'bug' ? field('Belongs to feature', `<select name="parentId" required>${opts(features.map(f => [f.id, f.title]), '', 'Choose a feature')}</select>`) : ''}
+      ${type === 'bug' ? field('Belongs to story', `<select name="parentId" required>${opts(features.map(f => [f.id, f.title]), '', 'Choose a story')}</select>`) : ''}
+      ${type === 'feature' ? field('Epic (optional)', `<select name="parentId">${opts(epics.map(e => [e.id, e.title]), '', 'No epic yet')}</select>`) : ''}
+      ${type === 'subtask' ? field('Belongs to story or task', `<select name="parentId" required>${opts(parents.map(f => [f.id, `${TYPE_LABEL[f.type]}: ${f.title}`]), '', 'Choose a story or task')}</select>`) : ''}
       ${type === 'bug' ? field('Severity', `<select name="severity">${opts(SEVERITY.map(s => [s, s]), 'medium')}</select>`) : ''}
       ${field('Priority', `<select name="priority">${opts(PRIORITY.map(p => [p, p]), '', 'Not set')}</select>`)}
     </div>
@@ -1581,31 +1978,84 @@ function newItemForm(type) {
 }
 
 // ---------- Morning report: what each person did on the last working day ----------
+// Morning report for one day, or a date range, optionally for one person. Supervisors and administrators see
+// the people in their reporting line; the server enforces that.
 async function viewMorning(_, params) {
   const date = params.get('date') || '';
-  const r = await api('GET', `/api/reports/morning${date ? `?date=${date}` : ''}`);
-  const s = r.summary;
+  const user = params.get('user') || '';
+  const from = params.get('from') || date || dayAfter(today(), -1);
+  const to = params.get('to') || from;
+  const scope = params.get('scope') || 'team';
+  const query = new URLSearchParams({ from, to, scope, ...(user ? { userId: user } : {}) });
+  const r = await api('GET', `/api/reports/morning?${query}`);
+  const scopeOptions = [['team', 'My team'], ['self', 'Only me'], ...(can('reports.management') ? [['all', 'Everyone']] : [])];
+  const days = r.days ?? [r];
+  const sum = key => days.reduce((n, d) => n + d.summary[key], 0);
   const kpi = (value, label) => `<div class="kpi"><b>${esc(value)}</b><span>${esc(label)}</span></div>`;
+  const shownFrom = r.from ?? r.date;
+  const shownTo = r.to ?? r.date;
+  const people = teamPeople();
   app.innerHTML = pageHead('Morning report', 'What each person did, what is stopping them, and what comes next. Use it to lead the morning meeting.') + `
     <section class="card">
-      <form class="row" id="morning-date">
-        ${field('Day being reviewed', `<input type="date" name="date" value="${esc(r.date)}" max="${esc(today())}">`)}
+      <form class="row" id="morning-filter">
+        ${field('From', `<input type="date" name="from" value="${esc(shownFrom)}" max="${esc(today())}">`)}
+        ${field('To', `<input type="date" name="to" value="${esc(shownTo)}" max="${esc(today())}">`)}
+        ${field('Who', `<select name="scope">${opts(scopeOptions, scope)}</select>`)}
+        ${field('Person', `<select name="user"><option value="">Everyone in this view</option>${people.map(p => `<option value="${p.id}" ${p.id === user ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`)}
         <button class="ghost">Show</button>
-        <a href="#/morning?date=${dayAfter(r.date, -1)}">← Day before</a>
-        <a href="#/morning?date=${dayAfter(r.date, 1)}">Day after →</a>
       </form>
+      <p class="muted">${days.length > 1 ? `${days.length} days, person-days shown in the totals.` : `Day: ${fmtDate(shownFrom)}.`}</p>
       <div class="kpis">
-        ${kpi(`${s.present} of ${s.team}`, 'Present')}
-        ${kpi(`${s.logged} of ${s.team}`, 'Logged their work')}
-        ${kpi(s.hours, 'Hours logged')}
-        ${kpi(s.blockers, 'Blockers')}
-        ${kpi(s.overdue, 'Overdue items')}
+        ${kpi(`${sum('present')} of ${sum('team')}`, 'Present')}
+        ${kpi(`${sum('logged')} of ${sum('team')}`, 'Logged their work')}
+        ${kpi(sum('hours'), 'Hours logged')}
+        ${kpi(sum('blockers'), 'Blockers')}
+        ${kpi(sum('overdue'), 'Overdue items')}
       </div>
     </section>
-    ${r.people.map(morningPerson).join('') || card('Team', empty('Nobody is in your reporting line yet. An administrator sets this on the Users page.'))}`;
+    ${days.map(d => `<section class="morning-day"><h2>${fmtDate(d.date)}</h2>
+      ${d.people.map(morningPerson).join('') || card('Team', empty('Nobody matches this filter. Supervisors see their reporting line; administrators see everyone.'))}
+    </section>`).join('')}`;
 
-  const form = $('#morning-date');
-  form.onsubmit = e => { e.preventDefault(); location.hash = `#/morning?date=${new FormData(form).get('date')}`; };
+  const form = $('#morning-filter');
+  form.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    location.hash = `#/morning?from=${d.from}&to=${d.to}&scope=${d.scope}${d.user ? `&user=${d.user}` : ''}`;
+  };
+}
+
+// Search any feature, bug, enhancement or task by its text, with optional type and status filters.
+async function viewSearch(_, params) {
+  const q = params.get('q') || '';
+  const type = params.get('type') || '';
+  const status = params.get('status') || '';
+  const query = new URLSearchParams({ ...(q ? { q } : {}), ...(type ? { type } : {}), ...(status ? { status } : {}) });
+  const r = await api('GET', `/api/items/search?${query}`);
+  const typeOptions = [['epic', 'Epic'], ['feature', 'Story'], ['subtask', 'Subtask'], ['bug', 'Bug'], ['enhancement', 'Enhancement'], ['announcement', 'Announcement'], ['task', 'Task']];
+  const statusOptions = [['open', 'Requested'], ['in-progress', 'In development'], ['ready-for-test', 'Ready for test'],
+    ['in-test', 'In test'], ['fixed', 'Delivered'], ['done', 'Accepted by client']];
+  app.innerHTML = pageHead('Search items', 'Find any feature, bug, enhancement or task by its title, details, acceptance criteria or steps.') + `
+    <section class="card">
+      <form class="row" id="item-search">
+        ${field('Search for', `<input type="search" name="q" value="${esc(q)}" placeholder="e.g. invoice, SSO, timeout">`)}
+        ${field('Type', `<select name="type">${opts(typeOptions, type, 'Any type')}</select>`)}
+        ${field('Status', `<select name="status">${opts(statusOptions, status, 'Any status')}</select>`)}
+        <button>Search</button>
+      </form>
+    </section>
+    ${card(`Results (${r.total}${r.total > r.rows.length ? `, showing the first ${r.rows.length}` : ''})`, r.rows.length ? `<div class="scroll"><table><thead><tr><th>Title</th><th>Type</th><th>Project</th><th>Status</th><th>Assigned to</th><th>Due</th></tr></thead><tbody>
+      ${r.rows.map(i => `<tr><td><a href="#/item/${i.id}">${esc(i.title)}</a></td><td>${tag(i.type)}</td><td>${esc(i.project)}</td>
+        <td>${tag(STATUS[i.status] || i.status, ['fixed', 'done'].includes(i.status) ? 'ok' : '')}</td><td>${esc(i.assignees) || '<span class="muted">Nobody yet</span>'}</td>
+        <td>${fmtDate(i.dueDate)}</td></tr>`).join('')}
+      </tbody></table></div>` : empty('Nothing matches. Try a shorter word or clear the filters.'))}`;
+
+  const form = $('#item-search');
+  form.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    location.hash = `#/search?${new URLSearchParams({ ...(d.q ? { q: d.q } : {}), ...(d.type ? { type: d.type } : {}), ...(d.status ? { status: d.status } : {}) })}`;
+  };
 }
 
 const itemLink = item => item ? `<a href="#/item/${item.id}">${esc(item.title)}</a> ${tag(item.type)}` : '';
@@ -2274,7 +2724,10 @@ function documentBlock(doc, projectId) {
   return `<form class="stack" data-document>
       ${field('Requirements: what must be built', `<textarea name="requirements" rows="6" maxlength="5000" data-voice placeholder="The features, rules and outcomes the client needs">${esc(doc.requirements)}</textarea>`)}
       ${field('How it will be done', `<textarea name="approach" rows="5" maxlength="5000" data-voice placeholder="The method, the stages, and who does what">${esc(doc.approach)}</textarea>`)}
-      ${field('Workflow document: the steps the work goes through', `<textarea name="workflow" rows="6" maxlength="5000" data-voice placeholder="From request to delivery and acceptance, and who signs at each step">${esc(doc.workflow || '')}</textarea>`)}
+      ${field('Business case: why this project is done and what the client needs', `<textarea name="businessCase" rows="5" maxlength="5000" data-voice placeholder="The problem, the value to the business and the outcome the client expects">${esc(doc.businessCase || '')}</textarea>`)}
+      ${field('Tech stack: what must be built with', `<textarea name="techStack" rows="3" maxlength="5000" data-voice placeholder="Languages, frameworks, databases, hosting. Name who set the stack.">${esc(doc.techStack || '')}</textarea>`)}
+      ${field('Architecture: for .NET Core code and databases', `<textarea name="architecture" rows="4" maxlength="5000" data-voice placeholder="Solution layout, database design, integrations and hosting">${esc(doc.architecture || '')}</textarea>`)}
+      ${field('Workflow and data-flow diagram (DFD): the steps the work goes through', `<textarea name="workflow" rows="6" maxlength="5000" data-voice placeholder="Where data enters, how it moves, where it is stored, and who signs at each step">${esc(doc.workflow || '')}</textarea>`)}
       <div class="actions"><button>Save document</button></div>
     </form>
     <h3>Timeline milestones (${doc.milestones.length})</h3>
@@ -2295,7 +2748,10 @@ function milestoneModal(projectId) {
 }
 
 function bindDocument(projectId) {
-  onSubmit('[data-document]', async d => api('PUT', `/api/projects/${projectId}/document`, { requirements: d.requirements, approach: d.approach, workflow: d.workflow || '' }), 'Document saved');
+  onSubmit('[data-document]', async d => api('PUT', `/api/projects/${projectId}/document`, {
+    requirements: d.requirements, approach: d.approach, workflow: d.workflow || '',
+    businessCase: d.businessCase || '', techStack: d.techStack || '', architecture: d.architecture || '',
+  }), 'Document saved');
   const add = $('[data-add-milestone]');
   if (add) add.onclick = () => milestoneModal(projectId);
   $$('[data-toggle-milestone]').forEach(b => b.onclick = async () => {
@@ -2409,6 +2865,8 @@ async function viewReports(_, params) {
     ['bugs', 'Bugs', can('reports.team')],
     ['features', 'Feature progress', can('reports.team')],
     ['velocity', 'Velocity', can('reports.team')],
+    ['lead', 'Lead briefing', can('reports.team')],
+    ['ops', 'Operations and controls', can('reports.management')],
     ['exports', 'Exports', can('reports.export')],
   ].filter(t => t[2]);
   const tab = params.get('tab') || tabs[0]?.[0] || 'exports';
@@ -2465,15 +2923,20 @@ async function viewReports(_, params) {
         <td>${r.averageHoursToResolveEscalation != null ? fmtMinutes(r.averageHoursToResolveEscalation * 60) : '—'}</td>
         <td>${r.stagesAccepted} / ${r.stagesRejected}</td></tr>`).join('') || '<tr><td colspan="12" class="muted">No clients linked yet.</td></tr>'}
       </tbody></table></div>`;
+  } else if (tab === 'lead') {
+    body = await leadBriefingHtml(end, params.get('user') || '');
+  } else if (tab === 'ops') {
+    body = await opsChecksHtml(end);
   } else if (tab === 'exports') {
     body = `<p>Date range: ${esc(start)} to ${esc(end)}. Exports contain decrypted content and are recorded in the audit trail.</p>
       <div class="row"><button id="exp-logs">Download daily logs (CSV)</button><button class="ghost" id="exp-att">Download attendance (CSV)</button></div>`;
   }
 
+  const dayTabs = tab === 'lead' || tab === 'ops';
   app.innerHTML = pageHead('Reports', 'Each report shows what your role allows.') + `
     <section class="card no-print">
       <div class="tabs">${tabs.map(([k, l]) => `<a href="#/reports?tab=${k}&from=${start}&to=${end}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>
-      ${tab === 'exports' ? '' : `<form class="row" id="range">
+      ${tab === 'exports' || dayTabs ? '' : `<form class="row" id="range">
         ${field('From', `<input type="date" name="from" value="${start}" class="auto">`)}
         ${field('To', `<input type="date" name="to" value="${end}" class="auto">`)}
         <button>Show</button></form>`}
@@ -2486,6 +2949,100 @@ async function viewReports(_, params) {
     $('#exp-logs').onclick = () => download(`/api/reports/export/logs.csv?${range}`, `daily-logs-${start}-${end}.csv`).catch(e => toast(e.message));
     $('#exp-att').onclick = () => download(`/api/reports/export/attendance.csv?${range}`, `attendance-${start}-${end}.csv`).catch(e => toast(e.message));
   }
+  if (dayTabs) {
+    const dayForm = $('[data-day-form]');
+    dayForm.onsubmit = e => {
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(dayForm));
+      const user = d.user ? `&user=${d.user}` : '';
+      location.hash = `#/reports?tab=${tab}&to=${d.date}${user}`;
+    };
+  }
+  $$('[data-ops-form]').forEach(f => f.onsubmit = async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    try {
+      await api('PUT', `/api/ops/checks/${f.dataset.opsForm}?date=${f.dataset.day}`, { answer: d.answer, notes: d.notes });
+      toast('Saved');
+      await refresh();
+    } catch (err) { toast(err.message); }
+  });
+}
+
+// The lead's briefing: the development questions for the previous working day, and today's plan. Filter by person.
+async function leadBriefingHtml(day, user) {
+  const q = new URLSearchParams({ date: day, ...(user ? { userId: user } : {}) });
+  const r = await api('GET', `/api/reports/lead-briefing?${q}`);
+  const [completed, planned, behind, qa, critical, production, standards, qaControls, notify, constraints] = r.questions.map(x => x.answer);
+  const people = teamPeople();
+  const picker = `<form class="row" data-day-form>
+    ${field('Day', `<input type="date" name="date" value="${day}" class="auto">`)}
+    ${field('Person', `<select name="user"><option value="">Everyone</option>${people.map(p => `<option value="${p.id}" ${p.id === user ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`)}
+    <button>Show</button></form>`;
+  const section = (title, html) => `<h3>${esc(title)}</h3>${html}`;
+  return `${picker}
+    <p class="muted">Yesterday: ${fmtDate(r.yesterday)}${r.userName ? ` · showing ${esc(r.userName)}` : ''}. Development questions for the Development Head.</p>
+    ${section('What did the team complete yesterday?', itemTable(completed))}
+    ${section('What is planned for today?', itemTable(planned))}
+    ${section('Which projects are behind schedule?', behindList(behind))}
+    ${section('Which deliverables are awaiting QA?', itemTable(qa))}
+    ${section('What critical bugs are open?', itemTable(critical))}
+    ${section('Are there any production issues?', itemTable(production))}
+    ${section('Are developers following coding and documentation standards?', controlList(standards))}
+    ${section('Have all changes been tested before deployment?', controlList(qaControls))}
+    ${section('Are there any changes deployed without customer notification?', controlList(notify))}
+    ${section('Are there any dependencies or resource constraints?', constraintsHtml(constraints))}`;
+}
+
+// Lists work items. When the rows carry a time (for example, when it was finished), that time is shown too.
+function itemTable(list) {
+  if (!list.length) return empty('Nothing here.');
+  const showAt = list.some(i => i.at);
+  return `<div class="scroll"><table><thead><tr><th>Title</th><th>Project</th><th>Assigned to</th><th>Status</th><th>Due</th><th>Tests passed</th>${showAt ? '<th>Finished at</th>' : ''}</tr></thead><tbody>
+    ${list.map(i => `<tr><td><a href="#/item/${i.id}">${esc(i.title)}</a></td><td>${esc(i.project)}</td>
+      <td>${esc(i.assignees) || '<span class="muted">Nobody yet</span>'}</td><td>${tag(STATUS[i.status] || i.status)}</td>
+      <td>${fmtDate(i.dueDate)}</td><td>${i.testCases ? `${i.testsPassed} of ${i.testCases}` : '<span class="muted">No test cases</span>'}</td>
+      ${showAt ? `<td>${i.at ? fmtDT(i.at) : ''}</td>` : ''}</tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+function behindList(list) {
+  if (!list.length) return empty('No project is behind schedule.');
+  return `<ul class="plain">${list.map(p => `<li><b>${esc(p.project)}</b> · deadline ${fmtDate(p.deadline)}${p.pastDeadline ? ' · past deadline' : ''} · ${p.openItems} open item(s)
+    ${p.overdueMilestones.map(m => `<br><span class="muted">Overdue milestone: ${esc(m.title)} (due ${fmtDate(m.dueDate)}${m.owner ? `, owner ${esc(m.owner)}` : ''})</span>`).join('')}</li>`).join('')}</ul>`;
+}
+
+const CONTROL_LABELS = { pass: 'In place', fail: 'Gap', 'not-tracked': 'Not tracked', 'by-design': 'Enforced in code' };
+
+function controlList(list) {
+  if (!list.length) return empty('No controls to show.');
+  return `<ul class="plain">${list.map(c => `<li>${tag(CONTROL_LABELS[c.status] || c.status, c.status === 'pass' ? 'ok' : '')} <b>${c.no}. ${esc(c.title)}</b>
+    ${c.issues.length ? `<ul class="plain">${c.issues.map(x => `<li class="muted">${esc(x)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>`;
+}
+
+function constraintsHtml(c) {
+  const blockers = c.blockers.length
+    ? `<ul class="plain">${c.blockers.map(b => `<li><b>${esc(b.person)}</b> <span class="muted">${fmtDT(b.at)}</span>: ${esc(b.text)}</li>`).join('')}</ul>`
+    : empty('No blockers logged since yesterday.');
+  const load = c.workload.length
+    ? `<div class="scroll"><table><thead><tr><th>Person</th><th>Open items</th></tr></thead><tbody>${c.workload.map(w => `<tr><td>${esc(w.person)}</td><td>${w.open}</td></tr>`).join('')}</tbody></table></div>`
+    : empty('Nobody has open items.');
+  return `<h4>Blockers</h4>${blockers}<h4>Open work per person</h4>${load}`;
+}
+
+// The operations and security checks for one day, answered by the product and delivery head, and the standing controls.
+async function opsChecksHtml(day) {
+  const r = await api('GET', `/api/ops/checks?date=${day}`);
+  const row = x => `<form class="row ops-row" data-ops-form="${x.key}" data-day="${day}">
+    <div class="ops-q"><b>${esc(x.text)}</b> ${tag(x.status === 'attention' ? 'Needs attention' : x.status === 'not-answered' ? 'Not answered' : x.status === 'unknown' ? 'Unknown' : 'OK', x.status === 'attention' ? 'sev-critical' : '')}
+      ${x.answeredBy ? `<br><span class="muted">Answered by ${esc(x.answeredBy)} ${fmtDT(x.answeredAt)}</span>` : ''}</div>
+    <select name="answer" ${can('ops.answer') ? '' : 'disabled'}>${['yes', 'no', 'unknown'].map(a => `<option value="${a}" ${x.answer === a ? 'selected' : ''}>${a}</option>`).join('')}</select>
+    <input name="notes" maxlength="2000" value="${esc(x.notes)}" placeholder="Notes, ticket or evidence" ${can('ops.answer') ? '' : 'disabled'}>
+    ${can('ops.answer') ? '<button class="ghost">Save</button>' : ''}</form>`;
+  const group = (title, section) => card(title, r.rows.filter(x => x.section === section).map(row).join(''));
+  return `<p class="muted">Answers for ${fmtDate(r.date)}. ${r.attention} need attention, ${r.notAnswered} not answered.</p>
+    ${group('Operations and security, yesterday', 'Operations and security, yesterday')}
+    ${group('Non-negotiable controls', 'Non-negotiable controls')}`;
 }
 
 function bar(pct) { return `<span class="bar small"><i data-w="${Math.max(0, Math.min(100, pct || 0))}"></i></span>`; }

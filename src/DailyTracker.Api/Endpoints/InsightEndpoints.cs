@@ -24,14 +24,48 @@ public static class InsightEndpoints
         return users.Where(u => scope.Contains(u.Id) && u.IsActive && u.Role != BuiltInRoles.Customer).OrderBy(u => u.Name).ToList();
     }
 
-    private static async Task<IResult> Morning(string? date, HttpContext ctx, AppDbContext db, AttendanceRules rules)
+    // The morning report for one day, or for a range of days (up to 31). Optionally narrowed to one person.
+    // Only people the viewer can already see are ever included.
+    // scope: "self" (only the viewer), "team" (the reporting line, the default), or "all" (everyone, managers only).
+    private static async Task<IResult> Morning(string? date, string? from, string? to, string? userId, string? scope, HttpContext ctx, AppDbContext db, AttendanceRules rules)
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.ReportTeam);
         if (deny is not null) return deny;
 
         var today = Common.Today(rules);
-        var day = Common.ParseDate(date, Insights.PreviousWorkingDay(today));
-        var people = await PeopleInView(db, me!);
+        var filter = Guid.TryParse(userId, out var uid) ? uid : (Guid?)null;
+        var canSeeAll = await Common.HasPermission(db, me!, Perm.ReportManagement);
+        var pool = scope switch
+        {
+            "self" => MorningScope.Self,
+            "all" when canSeeAll => MorningScope.All,
+            _ => MorningScope.Team,
+        };
+        if (string.IsNullOrEmpty(from) && string.IsNullOrEmpty(to))
+            return Results.Ok(await MorningDay(db, me!, Common.ParseDate(date, Insights.PreviousWorkingDay(today)), filter, pool, today, rules));
+
+        var end = Common.ParseDate(to, today);
+        var start = Common.ParseDate(from, end.AddDays(-6));
+        if (start > end) (start, end) = (end, start);
+        if (end.DayNumber - start.DayNumber > 30) start = end.AddDays(-30);
+        var days = new List<object>();
+        for (var d = start; d <= end; d = d.AddDays(1))
+            days.Add(await MorningDay(db, me!, d, filter, pool, today, rules));
+        return Results.Ok(new { from = start, to = end, days });
+    }
+
+    private enum MorningScope { Self, Team, All }
+
+    // One day's morning report for the chosen scope, optionally narrowed to one person.
+    private static async Task<object> MorningDay(AppDbContext db, AppUser me, DateOnly day, Guid? filter, MorningScope pool, DateOnly today, AttendanceRules rules)
+    {
+        var inScope = pool switch
+        {
+            MorningScope.Self => new List<AppUser> { me },
+            MorningScope.All => await db.Users.Where(u => u.IsActive && u.Role != BuiltInRoles.Customer).OrderBy(u => u.Name).ToListAsync(),
+            _ => await PeopleInView(db, me),
+        };
+        var people = inScope.Where(p => filter is null || p.Id == filter).ToList();
         var ids = people.Select(p => p.Id).ToList();
 
         var sessions = await db.Attendance.Where(a => a.Date == day && ids.Contains(a.UserId)).ToListAsync();
@@ -82,7 +116,7 @@ public static class InsightEndpoints
             };
         }).ToList();
 
-        return Results.Ok(new
+        return new
         {
             date = day.ToString("yyyy-MM-dd"),
             people = rows,
@@ -95,7 +129,7 @@ public static class InsightEndpoints
                 blockers = rows.Sum(r => r.blockers.Count),
                 overdue = rows.Sum(r => r.overdue),
             },
-        });
+        };
     }
 
     private static async Task<IResult> Analytics(string? from, string? to, Guid? userId, HttpContext ctx, AppDbContext db, AttendanceRules rules)

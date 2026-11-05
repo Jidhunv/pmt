@@ -27,6 +27,7 @@ public static class ProjectEndpoints
         api.MapPost("/{id:guid}/customers", AddCustomer);
         api.MapDelete("/{id:guid}/customers/{userId:guid}", RemoveCustomer);
         api.MapGet("/{id:guid}/timeline", Timeline);
+        api.MapGet("/{id:guid}/forecast", Forecast);     // when the project will finish, from real staff effort
         api.MapGet("/{id:guid}/report", Report);
 
         app.MapPatch("/api/stages/{id:guid}", UpdateStage).RequireAuthorization();
@@ -449,6 +450,58 @@ public static class ProjectEndpoints
             }),
             sprints = sprints.Select(s => new { s.Id, s.Name, start = s.StartDate.ToString("yyyy-MM-dd"), end = s.EndDate.ToString("yyyy-MM-dd"), s.Status }),
             tasks = await WorkEndpoints.Views(db, tasks),
+        });
+    }
+
+    // ---------- Forecast: when the project will finish, from how long finished work of each type has taken ----------
+
+    private static readonly string[] ForecastFinished = [ItemStatus.Fixed, ItemStatus.Done];
+
+    private static async Task<IResult> Forecast(Guid id, HttpContext ctx, AppDbContext db, AttendanceRules rules)
+    {
+        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        if (deny is not null) return deny;
+
+        var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id);
+        if (project is null) return Results.NotFound();
+
+        // Work still to do in this project. Titles are encrypted, so only the type and status are read here.
+        var open = await db.Items.Where(i => i.ProjectId == id && !ForecastFinished.Contains(i.Status)
+            && ProjectForecast.BuildTypes.Contains(i.Type)).Select(i => i.Type).ToListAsync();
+
+        // Finished work from the last year, in every project, measured from start to finish.
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-ProjectForecast.HistoryDays);
+        var done = await db.Items.Where(i => ForecastFinished.Contains(i.Status) && ProjectForecast.BuildTypes.Contains(i.Type))
+            .Select(i => new { i.Id, i.Type }).ToListAsync();
+        var doneIds = done.Select(d => d.Id).ToHashSet();
+        var steps = await db.WorkflowEvents.Where(e => e.At >= cutoff
+            && (e.Kind == WorkflowKinds.Started || e.Kind == WorkflowKinds.Finished)).Select(e => new { e.ItemId, e.Kind, e.At }).ToListAsync();
+
+        var samples = new List<ProjectForecast.Sample>();
+        foreach (var item in done.Where(d => doneIds.Contains(d.Id)))
+        {
+            var mine = steps.Where(s => s.ItemId == item.Id).ToList();
+            var started = mine.Where(s => s.Kind == WorkflowKinds.Started).Select(s => (DateTimeOffset?)s.At).Min();
+            var finished = mine.Where(s => s.Kind == WorkflowKinds.Finished && (started is null || s.At >= started)).Select(s => (DateTimeOffset?)s.At).Min();
+            if (ProjectForecast.Duration(started, finished) is { } days) samples.Add(new ProjectForecast.Sample(item.Type, days));
+        }
+
+        var team = await db.ProjectMembers.CountAsync(m => m.ProjectId == id && (m.Role == ProjectRoles.Developer || m.Role == ProjectRoles.Lead));
+        var today = Common.Today(rules);
+        var result = ProjectForecast.Build(open, samples, team, today, project.Deadline);
+
+        return Results.Ok(new
+        {
+            project = new { project.Id, project.Name, project.Deadline },
+            today = today.ToString("yyyy-MM-dd"),
+            status = result.Status,
+            slackDays = result.SlackDays,
+            finish = result.Finish.ToString("yyyy-MM-dd"),
+            remainingDays = Math.Round(result.RemainingDays, 1),
+            team = result.Team,
+            workingDaysNeeded = result.WorkingDaysNeeded,
+            historyItems = samples.Count,
+            byType = result.ByType.Select(r => new { r.Type, r.Open, typicalDays = Math.Round(r.TypicalDays, 1), basedOn = r.BasedOn }),
         });
     }
 

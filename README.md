@@ -176,6 +176,81 @@ Each report is shown only to people whose role allows it:
 - **Staff performance, bugs, feature progress, velocity:** for the team.
 - **Exports:** daily logs and attendance as CSV, for people with the export permission.
 
+## Menu
+
+The header shows the main areas, and three submenus so it stays on one line:
+
+- **Work**: Epics, stories and bugs; Sprints; Search items.
+- **Team**: Team day; Morning report; Insights.
+- **Admin**: Products; Client access; Checklists; Users; Roles; Audit trail.
+
+Only the pages a person's role allows are shown.
+
+## Epics, stories, subtasks and announcements
+
+Work is kept in four levels:
+
+- **Epic**: the bigger picture of one module. It holds stories.
+- **Story**: what gets built. A story sits under an epic (optional) and holds subtasks, tasks and bugs.
+- **Subtask**: a piece of a story or a task. It must belong to one.
+- **Bug** and **Enhancement**: attach to a story, as before.
+- **Announcement**: news for the team or the client. It stands alone and has no build work.
+
+The Work page has a tab for each. Stories show their epic, and their subtask and bug counts. Each project page has an
+**Epics, stories and subtasks** tree.
+
+Items can be brought in from a file. Download the **Excel** template (with drop-down lists) or the **CSV** template
+(plain text, with a header row only), fill in one row per item, and import it. If any row has a problem, nothing is
+saved and every problem is listed. Business case is required for stories, enhancements and announcements.
+
+## AI drafts
+
+Two drafts can be written by the local model (the same Ollama server as Polish text):
+
+- **Business case** for a work item, from its details, its related items and the other stories in the project. Use
+  the draft only after you have edited it; nothing is saved until you accept it.
+- **Test cases** for testers: up to 12 cases, each with steps and the expected result. Tick the ones to keep; each is
+  saved as a test case on the project, linked to the item.
+
+Drafts are checked by a person before use. If Ollama is not running, the page says so and nothing is changed.
+
+## Project set-up: business case, stack and architecture
+
+The **Project document** on each project holds:
+
+- **Business case**: why the project is done and what the client needs.
+- **Tech stack**: what the project must be built with, and who set it.
+- **Architecture**: for .NET Core code and databases.
+- **Workflow and data-flow diagram (DFD)**: the steps the work goes through and where data enters, moves and is stored.
+- Requirements, approach and milestones, as before.
+
+The business case, stack and architecture are encrypted at rest.
+
+## Forecast from real effort
+
+Each project page has a **Forecast from real effort** block. It takes the typical working days each type of work
+has taken (from the first "started" step to the first "finished" step, over the last year, across all projects),
+applies that to the open work, and shares it across the project's developers and leads. It gives a forecast finish
+date, and says whether that is on track or at risk against the deadline. It is worked out again each time the page
+opens, so it moves as work is finished, added or delayed. A type with no finished history yet is given 3 working
+days.
+
+## Checklists
+
+The **Checklists** page (Admin) holds the questions people answer at each stage. The master can be added to at any time.
+
+- **Project set-up**: business case, requirements, tech stack, .NET architecture, data-flow diagram.
+- **Development and security**: secure coding, no hard-coded secrets, personal data encrypted.
+- **Before going to the customer**: training, written user acceptance, manuals, audit log, rollback.
+- **Morning brief and daily control** (answered per day): blockers, overdue items, today's assignments, release checks.
+
+Each question is answered Yes, No or N/A with notes, per project or per day. "No" is flagged for follow-up. A question
+can be reworded, moved to another area, or switched off. Questions are never deleted, so past answers stay readable.
+
+The checklist is kept in a document store: each question and each answer is a JSON document in a `documents` table in
+the same PostgreSQL database (`jsonb`). This keeps one database to run and back up, and lets the questions change
+without a code change.
+
 ## Polish text
 
 Every multi-line text box has a **Polish text** button. It rewrites the text clearly in the language of travel
