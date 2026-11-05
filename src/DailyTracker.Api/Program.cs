@@ -34,12 +34,11 @@ builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(settings.Connection
 builder.Services.AddSingleton<PasswordHasher<AppUser>>();
 builder.Services.AddSingleton<PasswordService>();
 builder.Services.AddSingleton<TokenService>();
-// A cold model can take a minute or more to load, so the wait is long.
-builder.Services.AddHttpClient<TextPolisher>(c =>
-{
-    c.BaseAddress = new Uri(settings.OllamaUrl);
-    c.Timeout = TimeSpan.FromMinutes(3);
-});
+// The AI client calls whichever model the administrator has chosen. A cold local model can take a minute or more
+// to load, so the wait is long.
+builder.Services.AddHttpClient<LlmClient>(c => c.Timeout = TimeSpan.FromMinutes(3));
+builder.Services.AddScoped<ILlmConfigSource, DbLlmConfigSource>();
+builder.Services.AddScoped<TextPolisher>();
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -165,7 +164,8 @@ app.MapReportEndpoints();   // reports and exports
 app.MapOpsEndpoints();      // daily operations and security checks, and the standing controls
 app.MapReleaseEndpoints();  // production releases: documentation, rollback plan, customer notice, approval and post-check
 app.MapChecklistEndpoints(); // checklist master (document store) and the answers per project and per day
-app.MapAiEndpoints();        // AI drafts from the local model: business case and test cases, saved only when accepted
+app.MapAiEndpoints();        // AI drafts from the active model: business case and test cases, saved only when accepted
+app.MapAiSettingsEndpoints(); // AI models page: choose the model, its address and key, and whether cloud use is allowed
 
 app.Run();
 

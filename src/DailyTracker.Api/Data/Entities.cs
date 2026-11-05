@@ -57,12 +57,13 @@ public static class Perm
     public const string UsePortal = "portal.use";           // customer portal
     public const string AnswerOps = "ops.answer";           // answer the daily operations and security checks
     public const string ApproveReleases = "releases.approve"; // approve a production release (never for the release's own developer)
+    public const string ManageAi = "ai.manage";              // choose the AI model, its address and key, and allow cloud use
 
     public static readonly string[] All =
     [
         LogWork, ViewTeam, ManageAttendance, EditWork, AssignTasks, ManageProjects, AnswerStages, CompleteStages,
         ManageSprints, ReportTeam, ReportManagement, Export, CustomerMetrics, ManageCosts, ViewAudit, ManageUsers, ManageRoles, UsePortal,
-        AnswerOps, ApproveReleases,
+        AnswerOps, ApproveReleases, ManageAi,
     ];
 }
 

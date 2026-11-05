@@ -434,6 +434,7 @@ const PAGES = [
   { key: 'products', label: 'Products', group: 'Admin', show: () => can('team.view') },
   { key: 'customers', label: 'Client access', group: 'Admin', show: () => can('team.view') },
   { key: 'checklists', label: 'Checklists', group: 'Admin', show: () => can('team.view') },
+  { key: 'ai', label: 'AI models', group: 'Admin', show: () => can('ai.manage') },
   { key: 'users', label: 'Users', group: 'Admin', show: () => can('users.manage') },
   { key: 'roles', label: 'Roles', group: 'Admin', show: () => can('roles.manage') },
   { key: 'audit', label: 'Audit trail', group: 'Admin', show: () => can('audit.view') },
@@ -446,7 +447,7 @@ const MAIN_NAV = ['home', 'day', 'tasks', 'projects', 'clients',
   { menu: 'Work', items: ['work', 'sprints', 'search'] },
   { menu: 'Team', items: ['team', 'morning', 'insights'] },
   'reports',
-  { menu: 'Admin', items: ['products', 'customers', 'checklists', 'users', 'roles', 'audit'] },
+  { menu: 'Admin', items: ['products', 'customers', 'checklists', 'ai', 'users', 'roles', 'audit'] },
   'portal'];
 
 function buildNav() {
@@ -479,7 +480,7 @@ function parseRoute() {
 
 const VIEWS = {
   '': viewHome, home: viewHome, day: viewToday, tasks: viewTasks, item: viewItem, projects: viewProjects, project: viewProject,
-  products: viewProducts, checklists: viewChecklists,
+  products: viewProducts, checklists: viewChecklists, ai: viewAi,
   sprints: viewSprints, work: viewWork, team: viewTeam, morning: viewMorning, search: viewSearch, insights: viewInsights, clients: viewClientList, client: viewClient,
   customers: viewCustomers, reports: viewReports,
   users: viewUsers, roles: viewRoles, audit: viewAudit, portal: viewPortal, portalProject: viewPortalProject,
@@ -1249,6 +1250,62 @@ function questionModal(q, areas) {
     ${field('Hint', `<input name="hint" maxlength="500" value="${esc(q.hint || '')}">`)}`,
     'Save question',
     async d => api('PATCH', `/api/checklists/questions/${q.key}`, { area: d.area, text: d.text, hint: d.hint || '' }));
+}
+
+// ---------- AI models: which language model the app uses, its address and key, and whether client text may leave ----------
+async function viewAi() {
+  const s = await api('GET', '/api/admin/ai');
+  const cards = s.providers.map(p => `
+    <fieldset class="ai-provider">
+      <legend><label class="inline"><input type="radio" name="provider" value="${esc(p.key)}" ${p.key === s.provider ? 'checked' : ''}>
+        <b>${esc(p.label)}</b></label> ${p.cloud ? tag('Cloud: client text leaves this machine', 'late') : tag('Stays on this network', 'ok')}</legend>
+      <div class="grid2">
+        ${field('Model', `<input name="model_${esc(p.key)}" maxlength="120" value="${esc(p.model)}" autocomplete="off">`,
+          p.key === 'ollama' ? 'A model pulled into Ollama, for example gemma4:latest.' : 'The model name as the service names it.')}
+        ${field('Address', `<input name="baseUrl_${esc(p.key)}" maxlength="300" value="${esc(p.baseUrl)}" placeholder="${esc(p.defaultBaseUrl || 'Enter the address')}" autocomplete="off">`,
+          'https:// for a cloud service. http:// is allowed only for a machine on this network.')}
+      </div>
+      ${p.needsKey || p.key === 'ifm' ? `<div class="grid2">
+        ${field('API key', `<input type="password" name="key_${esc(p.key)}" maxlength="300" autocomplete="new-password" placeholder="${p.keySaved ? 'Saved. Leave blank to keep it.' : 'Paste the key'}">`,
+          'Stored encrypted. It is never shown again.')}
+        <div class="field"><span class="lbl">Saved key</span>
+          <label class="inline"><input type="checkbox" name="clear_${esc(p.key)}"> Remove the saved key</label>
+          <span class="help">${p.keySaved ? 'A key is saved.' : 'No key saved.'}</span></div>
+      </div>` : ''}
+    </fieldset>`).join('');
+
+  app.innerHTML = pageHead('AI models', 'The language model used by the writing assistant and the AI drafts. One model is active for the whole app.') + `
+    ${card('Active model', `<form class="stack" data-ai-settings>
+      ${cards}
+      <div class="notice">
+        <label class="inline"><input type="checkbox" name="allowCloud" ${s.allowCloud ? 'checked' : ''}> Allow a cloud service to receive client and project text</label>
+        <p class="muted">Off by default. While it is off, a cloud model is never called, and the assistant falls back to the original text. Turn it on only after your client contracts allow their data to be sent to that provider.</p>
+      </div>
+      <div class="actions"><button>Save AI settings</button> <button type="button" class="ghost" data-ai-test>Test the active model</button></div>
+      <div data-ai-test-result></div>
+    </form>`)}
+    ${s.updatedAt ? `<p class="muted">Last saved ${fmtDT(s.updatedAt)}. Changes are recorded in the audit trail; keys are never recorded.</p>` : ''}`;
+
+  onSubmit('[data-ai-settings]', async d => {
+    const providers = Object.fromEntries(s.providers.map(p => [p.key, {
+      model: d[`model_${p.key}`] ?? '',
+      baseUrl: d[`baseUrl_${p.key}`] ?? '',
+      apiKey: d[`key_${p.key}`] ?? '',
+      clearKey: !!d[`clear_${p.key}`],
+    }]));
+    await api('PUT', '/api/admin/ai', { provider: d.provider, allowCloud: !!d.allowCloud, providers });
+  }, 'AI settings saved');
+
+  $('[data-ai-test]').onclick = async () => {
+    const out = $('[data-ai-test-result]');
+    out.innerHTML = '<p class="muted">Testing… the first run can take a minute while a local model loads.</p>';
+    try {
+      const r = await api('POST', '/api/admin/ai/test');
+      out.innerHTML = `<p class="${r.ok ? 'ok' : 'error'}">${esc(r.message)} <span class="muted">${esc(r.provider)} · ${esc(r.model)}</span></p>`;
+    } catch (err) {
+      out.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+    }
+  };
 }
 
 // Edit a product's name and description. The project links stay as they are.

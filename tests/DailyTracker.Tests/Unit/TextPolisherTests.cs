@@ -28,10 +28,14 @@ public class TextPolisherTests
         Content = new StringContent(JsonSerializer.Serialize(new { message = new { content }, done_reason = doneReason }), Encoding.UTF8, "application/json"),
     };
 
+    private sealed class FixedSource(LlmConfig config) : ILlmConfigSource
+    {
+        public Task<LlmConfig> CurrentAsync(CancellationToken cancel) => Task.FromResult(config);
+    }
+
     private static TextPolisher Polisher(FakeOllama fake, string model = "gemma4:latest") => new(
-        new HttpClient(fake) { BaseAddress = new Uri("http://localhost:11434") },
-        new AppSettings("", "", "", "", "", "", "", 10, "http://localhost:11434", model),
-        NullLogger<TextPolisher>.Instance);
+        new LlmClient(new HttpClient(fake), NullLogger<LlmClient>.Instance),
+        new FixedSource(new LlmConfig(LlmProviders.Ollama, false, model, "http://localhost:11434", "")));
 
     [Fact]
     public async Task SendsTheTravelPromptTheTextAndItsFieldToTheLocalModel()

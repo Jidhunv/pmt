@@ -1,12 +1,10 @@
-using System.Net.Http.Json;
-using System.Text.Json;
-using DailyTracker.Api.Config;
+using DailyTracker.Api.Endpoints;
 
 namespace DailyTracker.Api.Services;
 
-// Rewrites a person's text with a local Ollama model, in the language of travel technology.
-// The text goes only to the Ollama server named in DT_OLLAMA_URL, and is never logged or stored here.
-public sealed class TextPolisher(HttpClient http, AppSettings settings, ILogger<TextPolisher> logger)
+// Rewrites a person's text, and writes business-case and test-case drafts, with the active AI model chosen on the
+// AI models page. Client text goes to a cloud model only when an administrator has allowed it. Nothing is stored here.
+public sealed class TextPolisher(LlmClient llm, ILlmConfigSource source)
 {
     public const int MaxFieldLabel = 80;
 
@@ -42,9 +40,6 @@ public sealed class TextPolisher(HttpClient http, AppSettings settings, ILogger<
         - Return only the rewritten text: no heading, no quotation marks, no comments about what you changed.
         """;
 
-    // A model name ending in "cloud" runs on someone else's servers. Client and project text must stay on this machine.
-    public static bool IsLocalModel(string model) => !model.Contains("cloud", StringComparison.OrdinalIgnoreCase);
-
     public static string UserPrompt(string text, string? field)
     {
         var label = (field ?? "").ReplaceLineEndings(" ").Trim();
@@ -53,90 +48,25 @@ public sealed class TextPolisher(HttpClient http, AppSettings settings, ILogger<
         return $"{context}Rewrite the following text.\n<text>\n{text}\n</text>";
     }
 
-    // Returns the polished text, or null if Ollama cannot give a usable answer. The caller decides what to do then.
+    // Returns the polished text, or null when the model cannot give a usable answer. The caller keeps the original then.
     public async Task<string?> PolishAsync(string text, string? field, CancellationToken cancel)
     {
-        if (!IsLocalModel(settings.OllamaModel))
-        {
-            logger.LogWarning("Text polish is off: DT_OLLAMA_MODEL names a cloud model.");
-            return null;
-        }
-
-        try
-        {
-            using var response = await http.PostAsJsonAsync("/api/chat", new
-            {
-                model = settings.OllamaModel,
-                stream = false,
-                think = false,
-                keep_alive = "30m", // loading the model takes far longer than using it
-                options = new { temperature = 0.2, num_predict = 2500 },
-                messages = new object[]
-                {
-                    new { role = "system", content = SystemPrompt },
-                    new { role = "user", content = UserPrompt(text, field) },
-                },
-            }, cancel);
-            if (!response.IsSuccessStatusCode)
-            {
-                logger.LogWarning("Ollama answered {Status}.", (int)response.StatusCode);
-                return null;
-            }
-
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
-            var reply = doc.RootElement.GetProperty("message").GetProperty("content").GetString() ?? "";
-            return Usable(reply, doc.RootElement.TryGetProperty("done_reason", out var why) ? why.GetString() : null);
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
-            // Type only: an exception's message could carry part of the text.
-            logger.LogWarning("Ollama could not be used: {Error}.", e.GetType().Name);
-            return null;
-        }
+        var config = await source.CurrentAsync(cancel);
+        var reply = await llm.CompleteAsync(config, SystemPrompt, UserPrompt(text, field), 2500, cancel);
+        return reply is null ? null : Usable(reply);
     }
 
-    // Runs the local model with a prompt of its own (business case and test-case drafts). Returns the raw reply,
-    // or null when the model is off, unreachable, or cut off. Nothing is stored here.
+    // Runs the active model with a prompt of its own (business case and test-case drafts). Returns the raw reply,
+    // or null when the model is off, unreachable, refused, or cut off.
     public async Task<string?> GenerateAsync(string systemPrompt, string userPrompt, int maxTokens, CancellationToken cancel)
     {
-        if (!IsLocalModel(settings.OllamaModel))
-        {
-            logger.LogWarning("AI drafts are off: DT_OLLAMA_MODEL names a cloud model.");
-            return null;
-        }
-        try
-        {
-            using var response = await http.PostAsJsonAsync("/api/chat", new
-            {
-                model = settings.OllamaModel,
-                stream = false,
-                think = false,
-                keep_alive = "30m",
-                options = new { temperature = 0.3, num_predict = maxTokens },
-                messages = new object[]
-                {
-                    new { role = "system", content = systemPrompt },
-                    new { role = "user", content = userPrompt },
-                },
-            }, cancel);
-            if (!response.IsSuccessStatusCode) return null;
-
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
-            var reply = doc.RootElement.GetProperty("message").GetProperty("content").GetString() ?? "";
-            var why = doc.RootElement.TryGetProperty("done_reason", out var d) ? d.GetString() : null;
-            return why == "length" || reply.Trim().Length == 0 ? null : reply.Trim();
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
-            logger.LogWarning("Ollama could not be used: {Error}.", e.GetType().Name);
-            return null;
-        }
+        var config = await source.CurrentAsync(cancel);
+        return await llm.CompleteAsync(config, systemPrompt, userPrompt, maxTokens, cancel);
     }
 
-    private static string? Usable(string reply, string? doneReason)
+    private static string? Usable(string reply)
     {
         var text = reply.Replace("</text>", "").Replace("<text>", "").Trim();
-        if (doneReason == "length") return null; // cut off part way: half a note is worse than the original
-        return text.Length is 0 or > Endpoints.Limits.MaxText ? null : text;
+        return text.Length is 0 or > Limits.MaxText ? null : text;
     }
 }

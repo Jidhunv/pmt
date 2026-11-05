@@ -203,6 +203,18 @@ Items can be brought in from a file. Download the **Excel** template (with drop-
 (plain text, with a header row only), fill in one row per item, and import it. If any row has a problem, nothing is
 saved and every problem is listed. Business case is required for stories, enhancements and announcements.
 
+## AI models (Admin)
+
+The **AI models** page (Admin, needs `ai.manage`) chooses the one language model the whole app uses. The choices are:
+
+- **Ollama (on this machine)**: stays on this network.
+- **OpenAI GPT**, **Anthropic Claude**, **Google Gemini**: cloud services; they need a key.
+- **IFM (OpenAI-compatible endpoint)**: enter its address. It is treated as cloud unless the address is on this network.
+
+For each choice you set the model name and the address. Keys are encrypted before they are stored and are never shown again; a key is replaced or removed from the same page. **Cloud use is off by default.** While it is off, a cloud model is never called and the writing assistant keeps the original text. Turning it on is a deliberate choice, recorded in the audit trail. Ollama models named "...-cloud" count as cloud even on this machine.
+
+"Test the active model" sends one fixed word, not client text, and reports whether the model replied. Save before testing.
+
 ## AI drafts
 
 Two drafts can be written by the local model (the same Ollama server as Polish text):

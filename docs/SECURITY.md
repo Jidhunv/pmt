@@ -27,6 +27,7 @@ third party is still required before production.
 | Project document | Business case, tech stack and architecture are encrypted at rest (AES-256-GCM), like the requirements and approach. | `Data/Entities.cs`, `Data/AppDbContext.cs` |
 | AI drafts | Business case and test-case drafts come from the local Ollama model only. Cloud model names are refused. Nothing is saved until a person accepts it. Each draft call is audited with the item ID, never the text. Items outside the user's projects return 404. | `Endpoints/AiEndpoints.cs`, `Services/TextPolisher.cs` |
 | CSV import | Same rules as the Excel import: `work.edit`, 5 MB and 1000 rows, all-or-nothing, every problem listed. The reader handles quoted fields and does not evaluate formulas. | `Services/ItemSheet.cs`, `Endpoints/ItemImportEndpoints.cs` |
+| AI model settings | Keys are encrypted with AES-256-GCM and never returned to the browser; only "key saved" is shown. Changes are audited by provider and key name, never by key value. Cloud use is off by default and refused at call time. Addresses must be https, except a machine on this network, and link-local addresses (including the cloud metadata address) are refused. Needs `ai.manage`. Test calls are rate limited. | `Services/Llm.cs`, `Endpoints/AiSettingsEndpoints.cs` |
 | Dependencies | `dotnet list package --vulnerable --include-transitive` reports no known vulnerable packages at the time of writing. Run it again before each release. | project files |
 
 ## About the encrypted links
@@ -41,7 +42,7 @@ third party is still required before production.
 
 ## Verified by automated tests
 
-`dotnet test DailyTracker.slnx` runs 131 tests against a real PostgreSQL database:
+`dotnet test DailyTracker.slnx` runs 161 tests against a real PostgreSQL database:
 
 - Every API route except login and the health check requires a login (read from the app's routing table, so new routes are checked automatically).
 
@@ -131,6 +132,7 @@ Still open, for you to decide:
 - **The session token is kept in `sessionStorage`.** It is cleared when the tab closes, but any script on the page could read it. The CSP and escaping are the main defence against that.
 - **Response compression is not enabled.** Compressing HTTPS responses that mix secrets with reflected input can leak through BREACH-style attacks. Static files can be compressed safely if needed.
 - **The workflow text column is not encrypted** (see Known limits).
+- **Server-side requests to admin-entered addresses.** The AI page makes the server call the address an administrator enters. Addresses are limited to http and https, no link-local addresses, and no credentials in the URL. Restrict the server's outbound network to the hosts you use.
 - **This is not a penetration test.** The automated tests cover known classes of problem. A VAPT is still required (see the checklist below).
 
 ## Before production: VAPT checklist
