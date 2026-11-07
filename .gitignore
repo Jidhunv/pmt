@@ -6,3 +6,6 @@ obj/
 # Visual Studio local files
 .vs/
 *.csproj.user
+
+# Publish output (build artifacts, not source)
+publish/

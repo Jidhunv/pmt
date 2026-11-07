@@ -9,13 +9,19 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
-// Load secrets from the .env file at the repo root. Real environment variables take precedence over the file.
-for (var dir = new DirectoryInfo(Directory.GetCurrentDirectory()); dir is not null; dir = dir.Parent)
+// Load secrets from the .env file. Real environment variables take precedence over the file.
+// IIS starts the app in a folder of its own choosing, so the search also starts from the app's own folder and walks up.
+foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
 {
-    var candidate = Path.Combine(dir.FullName, ".env");
-    if (!File.Exists(candidate)) continue;
-    DotNetEnv.Env.Load(candidate, new DotNetEnv.LoadOptions(clobberExistingVars: false));
-    break;
+    var loaded = false;
+    for (var dir = new DirectoryInfo(start); dir is not null && !loaded; dir = dir.Parent)
+    {
+        var candidate = Path.Combine(dir.FullName, ".env");
+        if (!File.Exists(candidate)) continue;
+        DotNetEnv.Env.Load(candidate, new DotNetEnv.LoadOptions(clobberExistingVars: false));
+        loaded = true;
+    }
+    if (loaded) break;
 }
 
 var builder = WebApplication.CreateBuilder(args);
@@ -28,7 +34,7 @@ builder.Services.AddSingleton(secureIds);
 // Every ID in a response or request body is an encrypted token, never a raw GUID.
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new SecureGuidJsonConverter(secureIds)));
 builder.Services.AddSingleton(new AttendanceRules(
-    TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId),
+    AppSettings.FindZone(settings.TimeZoneId),
     TimeOnly.Parse(settings.LateAfter)));
 builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(settings.ConnectionString));
 builder.Services.AddSingleton<PasswordHasher<AppUser>>();

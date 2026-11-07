@@ -47,6 +47,21 @@ public sealed record AppSettings(
             OllamaModel: Optional("DT_OLLAMA_MODEL", "gemma4:latest"));
     }
 
+    // Older Windows servers may not recognise IANA names such as Asia/Kolkata (or the reverse), so both forms are tried.
+    public static TimeZoneInfo FindZone(string id)
+    {
+        var candidates = new List<string> { id };
+        if (TimeZoneInfo.TryConvertIanaIdToWindowsId(id, out var windows)) candidates.Add(windows);
+        if (TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana)) candidates.Add(iana);
+        foreach (var candidate in candidates)
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById(candidate); }
+            catch (TimeZoneNotFoundException) { }
+        }
+        throw new InvalidOperationException(
+            $"DT_TIMEZONE '{id}' is not a timezone on this server. Use an IANA name such as Asia/Kolkata, or a Windows name such as India Standard Time.");
+    }
+
     private static string Required(string name)
     {
         var value = Environment.GetEnvironmentVariable(name);
