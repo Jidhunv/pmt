@@ -47,12 +47,26 @@ public sealed record AppSettings(
             OllamaModel: Optional("DT_OLLAMA_MODEL", "gemma4:latest"));
     }
 
+    // Used when the server cannot convert between IANA and Windows names (for example when ICU data is missing).
+    private static readonly Dictionary<string, string> KnownWindowsIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Asia/Kolkata"] = "India Standard Time",
+        ["Asia/Calcutta"] = "India Standard Time",
+        ["Asia/Dubai"] = "Arabian Standard Time",
+        ["Asia/Singapore"] = "Singapore Standard Time",
+        ["Europe/London"] = "GMT Standard Time",
+        ["Europe/Berlin"] = "W. Europe Standard Time",
+        ["America/New_York"] = "Eastern Standard Time",
+        ["UTC"] = "UTC",
+    };
+
     // Older Windows servers may not recognise IANA names such as Asia/Kolkata (or the reverse), so both forms are tried.
     public static TimeZoneInfo FindZone(string id)
     {
         var candidates = new List<string> { id };
         if (TimeZoneInfo.TryConvertIanaIdToWindowsId(id, out var windows)) candidates.Add(windows);
         if (TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana)) candidates.Add(iana);
+        if (KnownWindowsIds.TryGetValue(id, out var known)) candidates.Add(known);
         foreach (var candidate in candidates)
         {
             try { return TimeZoneInfo.FindSystemTimeZoneById(candidate); }
