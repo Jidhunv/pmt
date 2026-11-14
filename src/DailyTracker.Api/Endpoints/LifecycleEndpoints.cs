@@ -79,6 +79,7 @@ public static class LifecycleEndpoints
             if (ItemStatus.IsResolved(to)) item.FixedAt ??= now;
             else item.FixedAt = null;
             item.UpdatedAt = now;
+            if (ItemStatus.IsResolved(to)) await TimerEndpoints.StopRunning(db, item.Id, now, "Work finished");
 
             foreach (var q in questions)
             {

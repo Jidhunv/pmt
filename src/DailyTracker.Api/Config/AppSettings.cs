@@ -60,18 +60,43 @@ public sealed record AppSettings(
         ["UTC"] = "UTC",
     };
 
-    // Older Windows servers may not recognise IANA names such as Asia/Kolkata (or the reverse), so both forms are tried.
-    public static TimeZoneInfo FindZone(string id)
+    // Zones with no daylight saving can be built from their fixed offset when the server has no data for them at all.
+    private static readonly Dictionary<string, (TimeSpan Offset, string Name)> FixedOffsetZones = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["Asia/Kolkata"] = (new TimeSpan(5, 30, 0), "India Standard Time"),
+        ["Asia/Calcutta"] = (new TimeSpan(5, 30, 0), "India Standard Time"),
+        ["India Standard Time"] = (new TimeSpan(5, 30, 0), "India Standard Time"),
+        ["Asia/Dubai"] = (new TimeSpan(4, 0, 0), "Arabian Standard Time"),
+        ["Arabian Standard Time"] = (new TimeSpan(4, 0, 0), "Arabian Standard Time"),
+        ["Asia/Singapore"] = (new TimeSpan(8, 0, 0), "Singapore Standard Time"),
+        ["Singapore Standard Time"] = (new TimeSpan(8, 0, 0), "Singapore Standard Time"),
+        ["UTC"] = (TimeSpan.Zero, "UTC"),
+    };
+
+    // Older Windows servers may not recognise IANA names such as Asia/Kolkata (or the reverse), so both forms are tried.
+    public static TimeZoneInfo FindZone(string id) => FindZone(id, TimeZoneInfo.FindSystemTimeZoneById);
+
+    // The lookup is passed in so tests can stand in for a server that has no timezone data.
+    public static TimeZoneInfo FindZone(string id, Func<string, TimeZoneInfo> lookup)
+    {
+        // A value copied into .env can carry stray spaces or quotes.
+        id = (id ?? "").Trim().Trim('"', '\'').Trim();
+
         var candidates = new List<string> { id };
         if (TimeZoneInfo.TryConvertIanaIdToWindowsId(id, out var windows)) candidates.Add(windows);
         if (TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana)) candidates.Add(iana);
         if (KnownWindowsIds.TryGetValue(id, out var known)) candidates.Add(known);
         foreach (var candidate in candidates)
         {
-            try { return TimeZoneInfo.FindSystemTimeZoneById(candidate); }
+            try { return lookup(candidate); }
             catch (TimeZoneNotFoundException) { }
+            catch (InvalidTimeZoneException) { }
         }
+
+        // Last resort: these zones never change their clocks, so a fixed offset gives the same times.
+        if (FixedOffsetZones.TryGetValue(id, out var fixedZone))
+            return TimeZoneInfo.CreateCustomTimeZone(fixedZone.Name, fixedZone.Offset, fixedZone.Name, fixedZone.Name);
+
         throw new InvalidOperationException(
             $"DT_TIMEZONE '{id}' is not a timezone on this server. Use an IANA name such as Asia/Kolkata, or a Windows name such as India Standard Time.");
     }

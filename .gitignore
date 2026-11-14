@@ -9,3 +9,4 @@ obj/
 
 # Publish output (build artifacts, not source)
 publish/
+out/

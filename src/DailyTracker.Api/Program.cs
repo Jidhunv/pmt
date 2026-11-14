@@ -10,19 +10,18 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 // Load secrets from the .env file. Real environment variables take precedence over the file.
-// IIS starts the app in a folder of its own choosing, so the search also starts from the app's own folder and walks up.
-foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+var envLoad = EnvFile.Load();
+
+// "--check-config" prints the settings the app really loaded, tries the database, and exits.
+if (args.Contains("--check-config", StringComparer.OrdinalIgnoreCase))
 {
-    var loaded = false;
-    for (var dir = new DirectoryInfo(start); dir is not null && !loaded; dir = dir.Parent)
-    {
-        var candidate = Path.Combine(dir.FullName, ".env");
-        if (!File.Exists(candidate)) continue;
-        DotNetEnv.Env.Load(candidate, new DotNetEnv.LoadOptions(clobberExistingVars: false));
-        loaded = true;
-    }
-    if (loaded) break;
+    Environment.ExitCode = await ConfigCheck.RunAsync(envLoad);
+    return;
 }
+
+// One line in the startup log (stdout log under IIS) saying which settings file and database are in use. No secrets.
+Console.WriteLine($"Settings file: {envLoad.LoadedPath ?? "none found"}; database {Environment.GetEnvironmentVariable("DT_DB_USER")}@" +
+                  $"{Environment.GetEnvironmentVariable("DT_DB_HOST")}/{Environment.GetEnvironmentVariable("DT_DB_NAME")}");
 
 var builder = WebApplication.CreateBuilder(args);
 var settings = AppSettings.FromEnvironment();
@@ -169,6 +168,7 @@ app.MapInsightEndpoints();  // morning meeting report and productivity analytics
 app.MapReportEndpoints();   // reports and exports
 app.MapOpsEndpoints();      // daily operations and security checks, and the standing controls
 app.MapReleaseEndpoints();  // production releases: documentation, rollback plan, customer notice, approval and post-check
+app.MapTimerEndpoints();    // time spent per developer on each task: start, stop, and totals
 app.MapChecklistEndpoints(); // checklist master (document store) and the answers per project and per day
 app.MapAiEndpoints();        // AI drafts from the active model: business case and test cases, saved only when accepted
 app.MapAiSettingsEndpoints(); // AI models page: choose the model, its address and key, and whether cloud use is allowed

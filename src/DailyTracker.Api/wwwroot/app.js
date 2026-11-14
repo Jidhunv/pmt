@@ -765,6 +765,7 @@ async function viewItem(id) {
   const backLink = item.type === 'task' ? '#/tasks' : item.type === 'bug' ? '#/work?show=bugs' : '#/work?show=features';
   const logs = (await api('GET', `/api/logs?itemId=${id}`)).logs;
   const releases = (await api('GET', `/api/items/${id}/releases`)).rows;
+  const timer = await api('GET', `/api/items/${id}/timer`);
 
   app.innerHTML = `
     <p><a href="${backLink}">← Back</a></p>
@@ -782,6 +783,7 @@ async function viewItem(id) {
       <p class="muted">Start ${fmtDate(item.startDate)} · Due ${fmtDate(item.dueDate)} · Created ${fmtDT(item.createdAt)}${item.fixedAt ? ` · Finished ${fmtDT(item.fixedAt)}` : ''}</p>
       ${can('work.edit') ? editItemForm(item) : ''}`, false)}
     ${card('Timeline: each step, when it happened, and how long it took', timelineTable(r.timeline) + stepForm(item), '')}
+    ${card('Time spent: each developer on this work', timerPanel(timer), '')}
     ${card('Production release', releasePanel(item, releases))}
     ${can('work.edit') && item.projectId ? card('AI drafts: business case and test cases', aiPanel(), '') : ''}
     ${item.type === 'task' ? card('Follow-ups', followUpList(r.followUps) + followUpForm(), '') : ''}
@@ -791,7 +793,45 @@ async function viewItem(id) {
   bindCommon();
   bindItemForms(item);
   bindReleases(item, releases);
+  bindTimer(item);
   if (can('work.edit') && item.projectId) bindAi(item);
+}
+
+// Timer: each assigned developer starts a timer when they take the work and stops it when they are done.
+// Finishing or accepting the work stops every timer on it. Totals are per developer.
+function timerPanel(t) {
+  const controls = t.canStart
+    ? (t.myRunningSince
+        ? `<p>Your timer is running since ${fmtDT(t.myRunningSince)}.</p><div class="actions"><button type="button" data-timer-stop>Stop my timer</button></div>`
+        : '<div class="actions"><button type="button" data-timer-start>Start my timer</button></div>')
+    : '';
+  const rows = t.people.length
+    ? `<div class="scroll"><table><thead><tr><th>Developer</th><th>Time spent</th><th>Sessions</th><th>Timer</th></tr></thead><tbody>
+        ${t.people.map(p => `<tr><td>${esc(p.name)}</td><td>${fmtMinutes(Math.round(p.seconds / 60))}</td><td>${p.sessions}</td>
+          <td>${p.running ? tag('running', 'ok') : tag('stopped')}</td></tr>`).join('')}
+        <tr><th>Total</th><th>${fmtMinutes(Math.round(t.totalSeconds / 60))}</th><th></th><th></th></tr></tbody></table></div>`
+    : empty('No one has started a timer on this work yet.');
+  return `${controls}${rows}`;
+}
+
+function bindTimer(item) {
+  const id = item.id;
+  const start = $('[data-timer-start]');
+  if (start) start.onclick = async () => {
+    try {
+      await api('POST', `/api/items/${id}/timer/start`);
+      toast('Timer started');
+      await refresh();
+    } catch (err) { toast(err.message); }
+  };
+  const stop = $('[data-timer-stop]');
+  if (stop) stop.onclick = async () => {
+    try {
+      await api('POST', `/api/items/${id}/timer/stop`);
+      toast('Timer stopped');
+      await refresh();
+    } catch (err) { toast(err.message); }
+  };
 }
 
 // ---------- AI drafts: a business case and test cases, written by the local model and kept only when accepted ----------
@@ -880,6 +920,9 @@ function releasePanel(item, releases) {
       <p><b>${esc(RELEASE_STAGES[r.stage] || r.stage)}</b> <span class="muted">requested ${fmtDT(r.requestedAt)}</span></p>
       <p>Documentation: ${esc(r.documentationRef)}</p>
       <p>Rollback plan: ${esc(r.rollbackPlan)} ${r.rollbackTested ? tag('tested', 'ok') : tag('not tested')}</p>
+      <p>Checklist: ${r.dbUpdateFirst ? tag('database update first', 'ok') : tag('database update first?')} ${r.runsOnLinux ? tag('.NET on Linux', 'ok') : tag('.NET on Linux?')}</p>
+      ${[['Frontend features', r.frontendFeatures], ['Project features', r.projectFeatures], ['Client changes', r.clientChanges], ['Third-party integrations added', r.thirdPartyIntegrations]]
+        .filter(([, v]) => v).map(([k, v]) => `<p><b>${k}:</b> ${esc(v)}</p>`).join('')}
       <ul class="plain">${times}</ul>${actions.join('')}</div>`;
   }).join('');
   const request = delivered && can('work.edit') && !open
@@ -888,6 +931,13 @@ function releasePanel(item, releases) {
           ${field('Documentation reference', '<input name="documentationRef" required maxlength="500" placeholder="Ticket, wiki page or pull request where this change is documented">')}
           ${field('Rollback plan', '<textarea name="rollbackPlan" rows="2" required maxlength="2000" placeholder="How to undo this release if it goes wrong"></textarea>')}
           <label class="check"><input type="checkbox" name="rollbackTested"> The rollback plan has been tested</label>
+          <h3>Pre-release checklist</h3>
+          <label class="check"><input type="checkbox" name="dbUpdateFirst" required> The database update goes first, before the build is deployed</label>
+          <label class="check"><input type="checkbox" name="runsOnLinux" required> The .NET app runs on Linux in the target environment</label>
+          ${field('Additional features added to the frontend', '<textarea name="frontendFeatures" rows="2" maxlength="2000" data-voice placeholder="Leave empty if none"></textarea>')}
+          ${field('Additional features added to each project', '<textarea name="projectFeatures" rows="2" maxlength="2000" data-voice placeholder="Leave empty if none"></textarea>')}
+          ${field('Client changes: what the client requested and what was delivered for this customer', '<textarea name="clientChanges" rows="3" maxlength="2000" data-voice placeholder="Leave empty if none"></textarea>')}
+          ${field('Third-party integrations added in this release', '<textarea name="thirdPartyIntegrations" rows="2" maxlength="2000" data-voice placeholder="Leave empty if none"></textarea>')}
           <div class="actions"><button>Request release</button></div>
         </form></details>`
     : '';
@@ -906,6 +956,9 @@ function bindReleases(item, releases) {
     const d = Object.fromEntries(new FormData(request));
     act(() => api('POST', `/api/items/${item.id}/releases`, {
       documentationRef: d.documentationRef, rollbackPlan: d.rollbackPlan, rollbackTested: !!d.rollbackTested,
+      dbUpdateFirst: !!d.dbUpdateFirst, runsOnLinux: !!d.runsOnLinux,
+      frontendFeatures: d.frontendFeatures || '', projectFeatures: d.projectFeatures || '',
+      clientChanges: d.clientChanges || '', thirdPartyIntegrations: d.thirdPartyIntegrations || '',
     }), 'Release requested');
   };
   $$('[data-release-notify]').forEach(f => f.onsubmit = e => {

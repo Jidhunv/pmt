@@ -395,6 +395,18 @@ public class WorkflowEvent
     public string Note { get; set; } = "";
 }
 
+// One run of a developer's timer on a task, feature or bug. A session is open while StoppedAt is null.
+// The developer starts it when they take the work and stops it themselves, or it is stopped when the work finishes.
+public class WorkTimer
+{
+    public long Id { get; set; }
+    public Guid ItemId { get; set; }
+    public Guid UserId { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? StoppedAt { get; set; }
+    public string StopReason { get; set; } = "";
+}
+
 public static class WorkflowKinds
 {
     public const string Assigned = "assigned";
@@ -627,6 +639,13 @@ public class Release
     public string DocumentationRef { get; set; } = "";  // where the code change is documented (ticket, wiki page, pull request)
     public string RollbackPlan { get; set; } = "";      // how to undo this release
     public bool RollbackTested { get; set; }
+    // Pre-release checklist, ticked before the release is requested.
+    public bool DbUpdateFirst { get; set; }             // the database update runs before the build is deployed
+    public bool RunsOnLinux { get; set; }               // the .NET app runs on Linux in the target environment
+    public string FrontendFeatures { get; set; } = "";  // additional features added to the frontend in this build
+    public string ProjectFeatures { get; set; } = "";   // additional features added to each project in this build
+    public string ClientChanges { get; set; } = "";     // changes the client requested, and what was delivered for this customer
+    public string ThirdPartyIntegrations { get; set; } = ""; // third-party integrations added in this release (not the Suppliers list)
     public Guid RequestedBy { get; set; }
     public DateTimeOffset RequestedAt { get; set; }
     public string CustomerNotice { get; set; } = "";    // what the customer was told

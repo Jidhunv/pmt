@@ -925,6 +925,10 @@ namespace DailyTracker.Api.Data.Migrations
                     b.Property<Guid?>("ApprovedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ClientChanges")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("CustomerNotice")
                         .IsRequired()
                         .HasMaxLength(2000)
@@ -933,10 +937,17 @@ namespace DailyTracker.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("CustomerNotifiedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("DbUpdateFirst")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("DocumentationRef")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<string>("FrontendFeatures")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<Guid>("ItemId")
                         .HasColumnType("uuid");
@@ -951,6 +962,10 @@ namespace DailyTracker.Api.Data.Migrations
 
                     b.Property<Guid?>("PostCheckedBy")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ProjectFeatures")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("ReleasedAt")
                         .HasColumnType("timestamp with time zone");
@@ -971,6 +986,13 @@ namespace DailyTracker.Api.Data.Migrations
 
                     b.Property<bool>("RollbackTested")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("RunsOnLinux")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ThirdPartyIntegrations")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 
@@ -1420,6 +1442,39 @@ namespace DailyTracker.Api.Data.Migrations
                     b.HasIndex("Type", "Status");
 
                     b.ToTable("items", (string)null);
+                });
+
+            modelBuilder.Entity("DailyTracker.Api.Data.WorkTimer", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("StopReason")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("StoppedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId", "UserId");
+
+                    b.HasIndex("UserId", "StoppedAt");
+
+                    b.ToTable("work_timers", (string)null);
                 });
 
             modelBuilder.Entity("DailyTracker.Api.Data.WorkflowEvent", b =>

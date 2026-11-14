@@ -7,7 +7,10 @@ namespace DailyTracker.Api.Endpoints;
 // the customer notified, pre-production and user acceptance recorded, and approval by someone other than the developer.
 public static class ReleaseEndpoints
 {
-    public sealed record ReleaseRequest(string? DocumentationRef, string? RollbackPlan, bool? RollbackTested);
+    public sealed record ReleaseRequest(
+        string? DocumentationRef, string? RollbackPlan, bool? RollbackTested,
+        bool? DbUpdateFirst, bool? RunsOnLinux, string? FrontendFeatures, string? ProjectFeatures,
+        string? ClientChanges, string? ThirdPartyIntegrations);
     public sealed record NoticeBody(string? Notice);
     public sealed record PostCheckBody(string? Note);
 
@@ -49,10 +52,22 @@ public static class ReleaseEndpoints
         if (plan.Length is 0) return Results.BadRequest(new { error = "Write the rollback plan: how to undo this release." });
         if (docs.Length > 500 || plan.Length > 2000) return Results.BadRequest(new { error = "The documentation reference or rollback plan is too long." });
 
+        // Pre-release checklist: the database update goes first, and the .NET app runs on Linux. Both must be ticked.
+        var checklistMissing = new List<string>();
+        if (req.DbUpdateFirst != true) checklistMissing.Add("database update goes first");
+        if (req.RunsOnLinux != true) checklistMissing.Add(".NET runs on Linux");
+        if (checklistMissing.Count > 0)
+            return Results.BadRequest(new { error = "Tick the pre-release checklist before requesting this release.", missing = checklistMissing });
+        var texts = new[] { req.FrontendFeatures, req.ProjectFeatures, req.ClientChanges, req.ThirdPartyIntegrations }
+            .Select(t => (t ?? "").Trim()).ToArray();
+        if (texts.Any(t => t.Length > 2000)) return Results.BadRequest(new { error = "One of the checklist entries is too long." });
+
         var release = new Release
         {
             Id = Guid.NewGuid(), ItemId = id, DocumentationRef = docs, RollbackPlan = plan,
             RollbackTested = req.RollbackTested == true, RequestedBy = me!.Id, RequestedAt = DateTimeOffset.UtcNow,
+            DbUpdateFirst = true, RunsOnLinux = true,
+            FrontendFeatures = texts[0], ProjectFeatures = texts[1], ClientChanges = texts[2], ThirdPartyIntegrations = texts[3],
         };
         db.Releases.Add(release);
         Common.Audit(db, ctx, me.Id, "release.requested", "release", release.Id.ToString(), item.Title);
@@ -125,6 +140,7 @@ public static class ReleaseEndpoints
         var now = DateTimeOffset.UtcNow;
         WorkEndpoints.Record(db, item, WorkflowKinds.MovedToProduction, me!.Id, now, $"Released (release {id})");
         WorkEndpoints.ApplyStep(item, WorkflowKinds.MovedToProduction, now);
+        await TimerEndpoints.StopRunning(db, item.Id, now, "Released to production");
         release.ReleasedBy = me.Id;
         release.ReleasedAt = now;
         Common.Audit(db, ctx, me.Id, "release.released", "release", id.ToString(), item.Title);
@@ -154,6 +170,7 @@ public static class ReleaseEndpoints
     public static object View(Release r, IReadOnlyDictionary<Guid, string> people) => new
     {
         r.Id, r.ItemId, r.DocumentationRef, r.RollbackPlan, r.RollbackTested,
+        r.DbUpdateFirst, r.RunsOnLinux, r.FrontendFeatures, r.ProjectFeatures, r.ClientChanges, r.ThirdPartyIntegrations,
         requestedBy = people.GetValueOrDefault(r.RequestedBy, "Former member"), r.RequestedAt,
         r.CustomerNotice, r.CustomerNotifiedAt,
         approvedBy = r.ApprovedBy is { } a ? people.GetValueOrDefault(a, "") : "", r.ApprovedAt,

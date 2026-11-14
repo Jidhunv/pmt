@@ -467,6 +467,7 @@ public static class WorkEndpoints
 
         Record(db, item, req.Kind, me!.Id, at, note);
         if (req.Kind != WorkflowKinds.ClientFeedback) ApplyStep(item, req.Kind, at);
+        if (ItemStatus.IsResolved(item.Status)) await TimerEndpoints.StopRunning(db, item.Id, at, "Work finished");
         Common.Audit(db, ctx, me.Id, "item.step", "item", id.ToString(), $"{req.Kind} at {at:u}");
         await db.SaveChangesAsync();
         return Results.Ok(new { ok = true });

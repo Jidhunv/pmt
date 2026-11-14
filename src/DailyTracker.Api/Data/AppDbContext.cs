@@ -17,6 +17,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
     public DbSet<ItemAssignee> ItemAssignees => Set<ItemAssignee>();
     public DbSet<TaskFollowUp> FollowUps => Set<TaskFollowUp>();
     public DbSet<WorkflowEvent> WorkflowEvents => Set<WorkflowEvent>();
+    public DbSet<WorkTimer> WorkTimers => Set<WorkTimer>();
     public DbSet<CustomerContact> CustomerContacts => Set<CustomerContact>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<Client> Clients => Set<Client>();
@@ -319,6 +320,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
         {
             e.ToTable("item_assignees");
             e.HasKey(x => new { x.ItemId, x.UserId });
+        });
+
+        b.Entity<WorkTimer>(e =>
+        {
+            e.ToTable("work_timers");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.ItemId, x.UserId });
+            e.HasIndex(x => new { x.UserId, x.StoppedAt });
         });
 
         b.Entity<TaskFollowUp>(e =>

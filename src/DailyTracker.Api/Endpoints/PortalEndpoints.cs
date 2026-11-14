@@ -186,6 +186,7 @@ public static class PortalEndpoints
             item.Status = ItemStatus.Done;
             item.FixedAt ??= now;
             item.UpdatedAt = now;
+            await TimerEndpoints.StopRunning(db, id, now, "Accepted by the client");
         }
         if (note.Length is 0 && req.Confirm != true) return Results.BadRequest(new { error = "Write your feedback, or confirm the work." });
 
