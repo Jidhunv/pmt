@@ -170,15 +170,22 @@ public static class Calc
             open.Where(b => b.Severity is "critical" or "high").OrderBy(b => b.CreatedAt).ToList());
     }
 
+    // The one rule for a feature's progress, used by the Feature progress report and the project's Features tab:
+    // the share of its own bugs and enhancements that are finished, to a whole percent. No bugs or enhancements is 100%.
+    public static double FeatureProgress(int total, int done) => total == 0 ? 100 : Math.Round(100.0 * done / total, 0);
+
     public static IReadOnlyList<FeatureStatusRow> Features(IReadOnlyList<WorkItem> items, Guid? projectId)
     {
         var bugs = items.Where(i => i.Type == ItemTypes.Bug && i.ParentId.HasValue).ToLookup(i => i.ParentId!.Value);
+        var enhancements = items.Where(i => i.Type == ItemTypes.Enhancement && i.ParentId.HasValue).ToLookup(i => i.ParentId!.Value);
         return items
             .Where(i => i.Type == ItemTypes.Feature && (projectId is null || i.ProjectId == projectId))
             .Select(f =>
             {
                 var fb = bugs[f.Id].ToList();
+                var fe = enhancements[f.Id].ToList();
                 var fixedCount = fb.Count(b => ItemStatus.IsResolved(b.Status));
+                var doneCount = fixedCount + fe.Count(e => ItemStatus.IsResolved(e.Status));
                 return new FeatureStatusRow(
                     f.Id,
                     f.Title,
@@ -187,7 +194,7 @@ public static class Calc
                     fb.Count,
                     fb.Count - fixedCount,
                     fixedCount,
-                    fb.Count == 0 ? 100 : Math.Round(100.0 * fixedCount / fb.Count, 1));
+                    FeatureProgress(fb.Count + fe.Count, doneCount));
             })
             .OrderBy(r => r.Title)
             .ToList();

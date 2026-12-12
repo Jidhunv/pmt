@@ -41,7 +41,7 @@ public static class ItemImportEndpoints
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
 
-        var file = await ReadBody(ctx.Request);
+        var file = await Common.ReadBody(ctx.Request, ItemSheet.MaxUploadBytes);
         if (file is null)
             return Results.BadRequest(new { error = $"The file must be between 1 byte and {ItemSheet.MaxUploadBytes / (1024 * 1024)} MB." });
 
@@ -80,20 +80,6 @@ public static class ItemImportEndpoints
             enhancements = counts.GetValueOrDefault(ItemTypes.Enhancement),
             announcements = counts.GetValueOrDefault(ItemTypes.Announcement),
         });
-    }
-
-    private static async Task<byte[]?> ReadBody(HttpRequest request)
-    {
-        if (request.ContentLength > ItemSheet.MaxUploadBytes) return null;
-        using var body = new MemoryStream();
-        var buffer = new byte[81920];
-        int read;
-        while ((read = await request.Body.ReadAsync(buffer)) > 0)
-        {
-            if (body.Length + read > ItemSheet.MaxUploadBytes) return null;
-            body.Write(buffer, 0, read);
-        }
-        return body.Length == 0 ? null : body.ToArray();
     }
 
     // ---------- What the rows can refer to ----------

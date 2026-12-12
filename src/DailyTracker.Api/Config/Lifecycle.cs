@@ -16,13 +16,15 @@ public static class Lifecycle
         ],
         [ItemStatus.ReadyForTest] =
         [
-            new("self-checked", "Has the developer checked the work against the requirement?"),
-            new("test-cases-written", "Are the test cases for this item written?"),
+            new("self-checked", "Has the developer checked the work against the requirement and put it in the sandbox?"),
+            new("test-cases-written", "Are the test cases for this item written and reviewed?"),
+            new("database-updated", "Has the database been updated for this item (scripts run in the sandbox)?"),
         ],
         [ItemStatus.InTest] =
         [
             new("tester-assigned", "Is a tester assigned to check it?"),
             new("environment-ready", "Is the test environment ready?"),
+            new("testers-added-cases", "Have the testers added any test cases they thought of?"),
         ],
         [ItemStatus.Fixed] =
         [
@@ -38,6 +40,10 @@ public static class Lifecycle
 
     // The general question that closes every move: the person confirms they have followed the procedure for the stage.
     public const string ProcedureConfirmation = "I confirm I have gone through every procedure and checklist for this stage.";
+
+    // Going back to development needs a written reason instead of the checklist.
+    public static bool IsSendBack(string from, string to) =>
+        to == ItemStatus.InProgress && ItemStatus.Order(from) > ItemStatus.Order(ItemStatus.InProgress);
 
     // A move is one step forward, or any step back to in development (rework).
     public static bool AllowedMove(string from, string to)

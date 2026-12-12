@@ -97,7 +97,7 @@ public class AccessControlTests(AppFixture app) : IClassFixture<AppFixture>
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand(
             "SELECT \"Text\" FROM logs WHERE \"Text\" LIKE @p ORDER BY \"CreatedAt\" DESC LIMIT 1", conn);
-        cmd.Parameters.AddWithValue("p", "enc:v1:%");
+        cmd.Parameters.AddWithValue("p", "enc:v2:%");
         var stored = (string?)await cmd.ExecuteScalarAsync();
         Assert.NotNull(stored);
         Assert.DoesNotContain("Confidential", stored);
@@ -109,7 +109,7 @@ public class AccessControlTests(AppFixture app) : IClassFixture<AppFixture>
         var (token, _) = await CreateMemberAsync();
         using var member = app.Factory.CreateClient().As(token);
         Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/logs", new { kind = "work", text = new string('x', 6000) })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/items", new { type = "feature", title = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title = "" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/items", new { type = "bug", title = "orphan", parentId = Guid.NewGuid() })).StatusCode);
     }
 

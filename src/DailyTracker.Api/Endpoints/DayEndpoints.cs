@@ -45,10 +45,15 @@ public static class DayEndpoints
         await Common.CloseStaleSessions(db, rules);
         await db.SaveChangesAsync();
 
+        // Self scope on the team area: the day shows only this person's own row, logs and presentation mark.
+        var selfOnly = await SelfScope.IsSelf(db, me!, SelfScope.Team);
         var users = await db.Users.Where(u => u.IsActive && u.Role != BuiltInRoles.Customer).OrderBy(u => u.Name).ToListAsync();
+        if (selfOnly) users = users.Where(u => u.Id == me!.Id).ToList();
         var sessions = await db.Attendance.Where(a => a.Date == day).ToListAsync();
         var logs = await db.Logs.Where(l => l.Date == day).OrderBy(l => l.CreatedAt).ToListAsync();
+        if (selfOnly) logs = logs.Where(l => l.UserId == me!.Id).ToList();
         var presented = await db.Presentations.Where(p => p.Date == day).ToListAsync();
+        if (selfOnly) presented = presented.Where(p => p.UserId == me!.Id).ToList();
         var names = users.ToDictionary(u => u.Id, u => u.Name);
         var now = DateTimeOffset.UtcNow;
 
@@ -85,6 +90,7 @@ public static class DayEndpoints
 
         var session = await db.Attendance.FirstOrDefaultAsync(a => a.Id == id);
         if (session is null) return Results.NotFound();
+        if (await SelfScope.IsSelf(db, me!, SelfScope.Team) && session.UserId != me!.Id) return Results.NotFound();
         if (session.LogoutAt is null)
         {
             session.LogoutAt = DateTimeOffset.UtcNow;
@@ -96,9 +102,10 @@ public static class DayEndpoints
 
     private static async Task<IResult> ListLogs(Guid? itemId, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
         if (deny is not null) return deny;
         if (itemId is null) return Results.BadRequest(new { error = "itemId is required" });
+        if (await SelfScope.HidesItem(db, me!, itemId.Value)) return Results.NotFound();
 
         var logs = await db.Logs.Where(l => l.ItemId == itemId).OrderByDescending(l => l.CreatedAt).Take(500).ToListAsync();
         return Results.Ok(new { logs = logs.Select(ToDto) });
@@ -117,12 +124,14 @@ public static class DayEndpoints
         if (date != today && !canBackdate)
             return Results.BadRequest(new { error = "You can only log work for today." });
 
-        if (!canBackdate && await IsPresented(db, me!.Id, date))
+        if (await IsPresented(db, me!.Id, date)) // the lock applies to everyone; a manager can undo the presentation first
             return Results.BadRequest(new { error = "This day has been presented and is locked." });
 
         var text = (req.Text ?? "").Trim();
-        if (text.Length is 0 or > Common.MaxText)
-            return Results.BadRequest(new { error = $"Write what you did (up to {Common.MaxText} characters)." });
+        if (text.Length is 0)
+            return Results.BadRequest(new { error = "Describe what you did. This field cannot be empty." });
+        if (text.Length > Common.MaxText)
+            return Results.BadRequest(new { error = $"Keep it to {Common.MaxText} characters or fewer." });
 
         if (req.ItemId is { } itemId && !await db.Items.AnyAsync(i => i.Id == itemId))
             return Results.BadRequest(new { error = "Linked item not found." });
@@ -151,7 +160,7 @@ public static class DayEndpoints
 
         var log = await db.Logs.FirstOrDefaultAsync(l => l.Id == id && l.UserId == me!.Id);
         if (log is null) return Results.NotFound();
-        if (!await Common.HasPermission(db, me!, Perm.ManageAttendance) && await IsPresented(db, me!.Id, log.Date))
+        if (await IsPresented(db, me!.Id, log.Date))
             return Results.BadRequest(new { error = "This day has been presented and is locked." });
 
         db.Logs.Remove(log);

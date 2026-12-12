@@ -8,8 +8,9 @@ using Microsoft.AspNetCore.Http;
 namespace DailyTracker.Api.Security;
 
 // Every record ID leaves the server as an opaque token, and comes back as a token.
-// A token is one 16-byte block of the GUID encrypted with AES-256 under a key derived from DT_DATA_KEY.
+// A token is one 16-byte block of the GUID encrypted with AES-256 under the ID key (DT_ID_KEY).
 // Without that key, a token reveals nothing about the record and cannot be guessed or enumerated.
+// The ID key is separate from the data key, so rotating the data key never changes an ID.
 public sealed class SecureIds
 {
     private static readonly Regex RawGuid = new(
@@ -18,11 +19,17 @@ public sealed class SecureIds
 
     private readonly byte[] _key;
 
-    public SecureIds(string base64DataKey)
+    public SecureIds(string base64IdKey)
+    {
+        _key = Convert.FromBase64String(base64IdKey);
+        if (_key.Length != 32) throw new InvalidOperationException("DT_ID_KEY must be a base64-encoded 32-byte key.");
+    }
+
+    // The ID key that matches the IDs issued before DT_ID_KEY existed: derived from the data key that was in use then.
+    public static string IdKeyFromDataKey(string base64DataKey)
     {
         var raw = Convert.FromBase64String(base64DataKey);
-        // Derive a separate key for IDs, so the ID scheme never shares a key with field encryption.
-        _key = HMACSHA256.HashData(raw, Encoding.UTF8.GetBytes("dt-id-token-v1"));
+        return Convert.ToBase64String(HMACSHA256.HashData(raw, Encoding.UTF8.GetBytes("dt-id-token-v1")));
     }
 
     public string Encode(Guid id)
@@ -97,12 +104,18 @@ public sealed class SecureIdMiddleware(RequestDelegate next, SecureIds ids)
                 var rewritten = new Dictionary<string, string>();
                 foreach (var (key, value) in pairs)
                 {
-                    if (SecureIds.LooksLikeRawGuid(value))
+                    // A list is comma-separated (for example stage=a,b). Each part is checked and decoded on its own.
+                    var parts = new List<string>();
+                    foreach (var part in value.Split(','))
                     {
-                        ctx.Response.StatusCode = StatusCodes.Status404NotFound;
-                        return;
+                        if (SecureIds.LooksLikeRawGuid(part))
+                        {
+                            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                            return;
+                        }
+                        parts.Add(part.Length == 22 && ids.Decode(part) is { } q ? q.ToString() : part);
                     }
-                    rewritten[key] = value.Length == 22 && ids.Decode(value) is { } q ? q.ToString() : value;
+                    rewritten[key] = string.Join(',', parts);
                 }
                 ctx.Request.QueryString = QueryString.Create(rewritten.Select(kv => new KeyValuePair<string, string?>(kv.Key, kv.Value)));
             }

@@ -6,17 +6,29 @@
   <title>Project Management Tracker</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
+  <script src="theme.js"></script>
 </head>
 <body>
   <header class="top">
     <strong class="brand">Project Management Tracker</strong>
     <nav id="nav" hidden></nav>
+    <div id="attendance" class="attendance" hidden aria-live="off"></div>
+    <div id="running" class="running" hidden></div>
+    <div id="key-alert" class="key-alert" role="alert" hidden></div>
     <div class="who">
+      <button type="button" id="theme" class="theme-toggle" aria-pressed="false" title="Switch colour theme">Dark mode</button>
+      <a href="#/search" class="bell" title="Search any piece of work" aria-label="Search any piece of work"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
+      <a id="bell" class="bell" href="#/attention" hidden></a>
       <span id="who"></span>
       <button id="logout" class="ghost" hidden>Log out</button>
     </div>
   </header>
   <main id="app"></main>
-  <script src="app.js"></script>
+  <aside id="guide" aria-label="Guide" hidden></aside>
+  <script defer src="flow.js"></script>
+  <script defer src="sheet.js"></script>
+  <script defer src="guide.js"></script>
+  <script defer src="manual.js"></script>
+  <script defer src="app.js"></script>
 </body>
 </html>

@@ -28,8 +28,9 @@ public static class ReleaseEndpoints
 
     private static async Task<IResult> ListForItem(Guid id, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
         if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
 
         var people = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
         var rows = await db.Releases.Where(r => r.ItemId == id).OrderByDescending(r => r.RequestedAt).ToListAsync();
@@ -40,6 +41,7 @@ public static class ReleaseEndpoints
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
 
         var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id);
         if (item is null) return Results.NotFound();
@@ -81,6 +83,7 @@ public static class ReleaseEndpoints
         if (deny is not null) return deny;
 
         var release = await db.Releases.FirstOrDefaultAsync(r => r.Id == id);
+        if (release is not null && await SelfScope.HidesItem(db, me!, release.ItemId)) return Results.NotFound();
         if (release is null) return Results.NotFound();
         if (release.ReleasedAt is not null) return Results.BadRequest(new { error = "This release has already gone to production." });
         var notice = (req.Notice ?? "").Trim();
@@ -100,6 +103,7 @@ public static class ReleaseEndpoints
         if (deny is not null) return deny;
 
         var release = await db.Releases.FirstOrDefaultAsync(r => r.Id == id);
+        if (release is not null && await SelfScope.HidesItem(db, me!, release.ItemId)) return Results.NotFound();
         if (release is null) return Results.NotFound();
         if (release.ReleasedAt is not null) return Results.BadRequest(new { error = "This release has already gone to production." });
         if (release.ApprovedAt is not null) return Results.BadRequest(new { error = "This release is already approved." });
@@ -122,6 +126,7 @@ public static class ReleaseEndpoints
         if (deny is not null) return deny;
 
         var release = await db.Releases.FirstOrDefaultAsync(r => r.Id == id);
+        if (release is not null && await SelfScope.HidesItem(db, me!, release.ItemId)) return Results.NotFound();
         if (release is null) return Results.NotFound();
         if (release.ReleasedAt is not null) return Results.BadRequest(new { error = "This release has already gone to production." });
 
@@ -154,6 +159,7 @@ public static class ReleaseEndpoints
         if (deny is not null) return deny;
 
         var release = await db.Releases.FirstOrDefaultAsync(r => r.Id == id);
+        if (release is not null && await SelfScope.HidesItem(db, me!, release.ItemId)) return Results.NotFound();
         if (release is null) return Results.NotFound();
         if (release.ReleasedAt is null) return Results.BadRequest(new { error = "Check after the release has gone to production." });
         var note = (req.Note ?? "").Trim();

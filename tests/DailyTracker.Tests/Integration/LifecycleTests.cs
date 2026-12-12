@@ -24,9 +24,9 @@ public class LifecycleTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<string> FeatureAsync(HttpClient admin, string title)
     {
-        var project = await admin.PostAsJsonAsync("/api/projects", new { name = "Lifecycle " + Guid.NewGuid().ToString("N")[..6] });
+        var project = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Lifecycle " + Guid.NewGuid().ToString("N")[..6] });
         var projectId = IdOf(await project.Content.ReadAsStringAsync());
-        var item = await admin.PostAsJsonAsync("/api/items", new { type = "feature", title, projectId, requestedByClient = true });
+        var item = await admin.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title, projectId, requestedByClient = true });
         item.EnsureSuccessStatusCode();
         return IdOf(await item.Content.ReadAsStringAsync());
     }
@@ -78,7 +78,7 @@ public class LifecycleTests(AppFixture app) : IClassFixture<AppFixture>
         var projectId = project.RootElement.GetProperty("items").EnumerateArray()
             .Single(i => i.GetProperty("id").GetString() == first).GetProperty("projectId").GetString()!;
         var second = IdOf(await (await admin.PostAsJsonAsync("/api/items",
-            new { type = "enhancement", title = "Batch two", projectId, parentId = first })).Content.ReadAsStringAsync());
+            new { type = "enhancement", estimateMinutes = 60, title = "Batch two", projectId, parentId = first })).Content.ReadAsStringAsync());
 
         var batch = await admin.PostAsJsonAsync("/api/items/move",
             new { itemIds = new[] { first, second }, to = "in-progress", answers = Answers(InProgressAnswers), confirm = true });

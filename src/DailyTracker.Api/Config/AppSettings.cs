@@ -10,6 +10,8 @@ public sealed record AttendanceRules(TimeZoneInfo Zone, TimeOnly LateAfter);
 public sealed record AppSettings(
     string ConnectionString,
     string DataKey,
+    IReadOnlyList<string> PreviousDataKeys,
+    string IdKey,
     string JwtKey,
     string AdminUsername,
     string AdminPassword,
@@ -37,6 +39,10 @@ public sealed record AppSettings(
         return new AppSettings(
             ConnectionString: builder.ConnectionString,
             DataKey: Required("DT_DATA_KEY"),
+            // Older data keys, kept only so their values can be read until they are re-encrypted (comma separated).
+            PreviousDataKeys: Optional("DT_DATA_KEY_PREVIOUS", "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            // Derives the record ID tokens. Separate from the data key, so rotating the data key does not change any ID.
+            IdKey: Required("DT_ID_KEY"),
             JwtKey: jwtKey,
             AdminUsername: Optional("DT_ADMIN_USERNAME", "admin"),
             AdminPassword: Required("DT_ADMIN_PASSWORD"),

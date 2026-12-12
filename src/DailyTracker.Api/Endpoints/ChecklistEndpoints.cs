@@ -30,10 +30,14 @@ public static class ChecklistEndpoints
     }
 
     // Writes the starting questions the first time the master is opened. After that the master is the team's own list.
+    // Adds each starting question the master does not have yet, by key. Questions already there, including any the team
+    // has reworded or switched off, are never changed, so new defaults reach existing installs without overwriting work.
     private static async Task EnsureDefaults(AppDbContext db)
     {
-        if (await db.Documents.AnyAsync(d => d.Collection == DocumentStore.ChecklistQuestions)) return;
-        foreach (var q in ChecklistDefaults.Questions) DocumentStore.Put(db, DocumentStore.ChecklistQuestions, q.Key, q, null);
+        var have = await db.Documents.Where(d => d.Collection == DocumentStore.ChecklistQuestions).Select(d => d.Key).ToListAsync();
+        var missing = ChecklistDefaults.Questions.Where(q => !have.Contains(q.Key)).ToList();
+        if (missing.Count == 0) return;
+        foreach (var q in missing) DocumentStore.Put(db, DocumentStore.ChecklistQuestions, q.Key, q, null);
         await db.SaveChangesAsync();
     }
 

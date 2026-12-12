@@ -75,7 +75,7 @@ public static class StageTemplates
         new("production", "Production release",
             "Release on the agreed date with a rollback plan. Done only when the client has accepted the release in writing.",
             true, "Going live."),
-        new("hypercare", "Post-release support",
+        new("hypercare", "Post-implementation support",
             "Watch the live system for the agreed period and fix issues quickly. Done when the client confirms closure in writing.",
             true, "The first weeks after go-live."),
     ];

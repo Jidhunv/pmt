@@ -56,7 +56,7 @@ public class ChecklistTests(AppFixture app) : IClassFixture<AppFixture>
         add.EnsureSuccessStatusCode();
         var key = JsonDocument.Parse(await add.Content.ReadAsStringAsync()).RootElement.GetProperty("key").GetString()!;
 
-        var project = IdOf(await (await admin.PostAsJsonAsync("/api/projects", new { name = "Checklist project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync());
+        var project = IdOf(await (await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Checklist project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync());
         var before = await admin.GetStringAsync($"/api/checklists/projects/{project}/answers");
         Assert.Contains(Rows(before, "rows").EnumerateArray(), r => r.GetProperty("key").GetString() == key);
 
@@ -72,7 +72,7 @@ public class ChecklistTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task ProjectAnswerIsSavedAndNeedsFollowUpWhenNo()
     {
         using var admin = await AdminAsync();
-        var project = IdOf(await (await admin.PostAsJsonAsync("/api/projects", new { name = "Answer project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync());
+        var project = IdOf(await (await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Answer project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync());
 
         var put = await admin.PutAsJsonAsync($"/api/checklists/projects/{project}/answers/prod-rollback", new { answer = "no", notes = "Rollback script not written yet." });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
@@ -88,7 +88,7 @@ public class ChecklistTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task AnswerMustBeYesNoOrNaAndMatchTheScope()
     {
         using var admin = await AdminAsync();
-        var project = IdOf(await (await admin.PostAsJsonAsync("/api/projects", new { name = "Scope project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync());
+        var project = IdOf(await (await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Scope project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync());
 
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"/api/checklists/projects/{project}/answers/prod-trained", new { answer = "maybe" })).StatusCode);
         // A morning-brief question cannot be answered against a project.

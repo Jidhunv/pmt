@@ -70,6 +70,15 @@ public class AppFixture : IAsyncLifetime
 
 public static class ApiClient
 {
+    // A new product for a test project. Projects need one now, so the tests make one each time.
+    public static async Task<string> NewProduct(this HttpClient http)
+    {
+        var r = await http.PostAsJsonAsync("/api/products", new { name = "Product " + Guid.NewGuid().ToString("N")[..8] });
+        r.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("id").GetString()!;
+    }
+
     public static Task<HttpResponseMessage> LoginRaw(this HttpClient http, string username, string password) =>
         http.PostAsJsonAsync("/api/auth/login", new { username, password });
 

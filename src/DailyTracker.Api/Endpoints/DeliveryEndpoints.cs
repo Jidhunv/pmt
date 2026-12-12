@@ -1,5 +1,6 @@
 using DailyTracker.Api.Config;
 using DailyTracker.Api.Data;
+using DailyTracker.Api.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace DailyTracker.Api.Endpoints;
@@ -17,7 +18,8 @@ public static class DeliveryEndpoints
 
     private const int DueSoonDays = 14;
 
-    private sealed record WorkflowCheck(string Label, bool Ok, string Detail);
+    // NotApplicable: there is no data for the check yet (no bugs, no milestones). It is shown as such, and does not block the project.
+    private sealed record WorkflowCheck(string Label, bool Ok, string Detail, bool NotApplicable = false);
 
     public static void MapDeliveryEndpoints(this WebApplication app)
     {
@@ -30,6 +32,9 @@ public static class DeliveryEndpoints
         api.MapGet("/projects/{id:guid}/tests", ListTests);
         api.MapPost("/projects/{id:guid}/tests", CreateTest);
         api.MapPost("/tests/{id:guid}/result", RecordResult);
+        api.MapGet("/items/{id:guid}/test-cases", ListItemTests);
+        api.MapPatch("/tests/{id:guid}", UpdateTest);
+        api.MapDelete("/tests/{id:guid}", DeleteTest);
         api.MapGet("/tests/{id:guid}/comments", ListComments);
         api.MapPost("/tests/{id:guid}/comments", AddComment);
 
@@ -73,9 +78,8 @@ public static class DeliveryEndpoints
                     bugs = own.Count,
                     bugsOpen = own.Count(b => !ItemStatus.IsResolved(b.Status)),
                     enhancements = enh.Count,
-                    progress = (own.Count + enh.Count) == 0 ? 100.0
-                        : Math.Round(100.0 * (own.Count(b => ItemStatus.IsResolved(b.Status)) + enh.Count(e => ItemStatus.IsResolved(e.Status)))
-                            / (own.Count + enh.Count), 0),
+                    progress = Calc.FeatureProgress(own.Count + enh.Count,
+                        own.Count(b => ItemStatus.IsResolved(b.Status)) + enh.Count(e => ItemStatus.IsResolved(e.Status))),
                 };
             }),
         });
@@ -229,6 +233,74 @@ public static class DeliveryEndpoints
             Text = $"Result: {req.Status}." + (note.Length > 0 ? " " + note : ""),
         });
         Common.Audit(db, ctx, me.Id, "test.result", "project", test.ProjectId.ToString(), $"{test.Title}: {req.Status}");
+        await db.SaveChangesAsync();
+        return Results.Ok(new { ok = true });
+    }
+
+    // The test cases of one feature, bug, enhancement or task: the developer's, the AI's and the testers' together.
+    private static async Task<IResult> ListItemTests(Guid id, HttpContext ctx, AppDbContext db)
+    {
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
+        var tests = await db.TestCases.Where(t => t.ItemId == id).OrderBy(t => t.CreatedAt).ToListAsync();
+        var people = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
+        return Results.Ok(new
+        {
+            summary = new
+            {
+                total = tests.Count,
+                passed = tests.Count(t => t.Status == TestStatus.Pass),
+                failed = tests.Count(t => t.Status == TestStatus.Fail),
+                blocked = tests.Count(t => t.Status == TestStatus.Blocked),
+                notRun = tests.Count(t => t.Status == TestStatus.NotRun),
+            },
+            tests = tests.Select(t => new
+            {
+                t.Id, t.Title, t.Steps, t.Expected, t.Status,
+                tester = t.TestedBy is { } tb ? people.GetValueOrDefault(tb, "") : "",
+                t.TestedAt,
+                addedBy = people.GetValueOrDefault(t.CreatedBy, ""),
+                t.CreatedAt,
+            }),
+        });
+    }
+
+    public sealed record TestEditRequest(string? Title, string? Steps, string? Expected);
+
+    // Editing a test case means it has to be run again, so its result is cleared.
+    private static async Task<IResult> UpdateTest(Guid id, TestEditRequest req, HttpContext ctx, AppDbContext db)
+    {
+        var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
+        if (deny is not null) return deny;
+        var test = await db.TestCases.FirstOrDefaultAsync(t => t.Id == id);
+        if (test is null) return Results.NotFound();
+        var title = (req.Title ?? test.Title).Trim();
+        var steps = (req.Steps ?? test.Steps).Trim();
+        var expected = (req.Expected ?? test.Expected).Trim();
+        if (title.Length is 0 or > 200) return Results.BadRequest(new { error = "Test case title is required (up to 200 characters)." });
+        if (steps.Length > Common.MaxText || expected.Length > Common.MaxText) return Results.BadRequest(new { error = "Steps or expected result is too long." });
+
+        test.Title = title;
+        test.Steps = steps;
+        test.Expected = expected;
+        test.Status = TestStatus.NotRun;
+        test.TestedBy = null;
+        test.TestedAt = null;
+        Common.Audit(db, ctx, me!.Id, "test.edited", "project", test.ProjectId.ToString(), title);
+        await db.SaveChangesAsync();
+        return Results.Ok(new { ok = true });
+    }
+
+    private static async Task<IResult> DeleteTest(Guid id, HttpContext ctx, AppDbContext db)
+    {
+        var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
+        if (deny is not null) return deny;
+        var test = await db.TestCases.FirstOrDefaultAsync(t => t.Id == id);
+        if (test is null) return Results.NotFound();
+        db.TestComments.RemoveRange(db.TestComments.Where(c => c.TestCaseId == id));
+        db.TestCases.Remove(test);
+        Common.Audit(db, ctx, me!.Id, "test.deleted", "project", test.ProjectId.ToString(), test.Title);
         await db.SaveChangesAsync();
         return Results.Ok(new { ok = true });
     }
@@ -416,6 +488,7 @@ public static class DeliveryEndpoints
         var untestedTests = tests.Count(t => t.Status == TestStatus.NotRun);
         var overdueMilestones = milestones.Count(m => m.Status == "open" && m.DueDate < today);
         var meetingAhead = reminders.Any(r => r.Kind == ReminderKinds.ClientMeeting && !r.Done && r.DueAt >= now);
+        var bugCount = items.Count(i => i.Type == ItemTypes.Bug);
 
         var checks = new List<WorkflowCheck>
         {
@@ -424,14 +497,22 @@ public static class DeliveryEndpoints
             new("Requirements and approach written", !string.IsNullOrWhiteSpace(doc?.Requirements), "Fill in the project document."),
             new("Features, bugs and enhancements recorded", items.Any(i => i.Type is ItemTypes.Feature or ItemTypes.Bug or ItemTypes.Enhancement), ""),
             new("Test cases written", tests.Count > 0, tests.Count > 0 ? $"{tests.Count} test case(s)" : "Add test cases for each feature."),
-            new("No test case failing or blocked", failingTests == 0, failingTests == 0 ? "" : $"{failingTests} failing or blocked"),
+            tests.Count == 0
+                ? new("No test case failing or blocked", false, "No test cases yet.", NotApplicable: true)
+                : new("No test case failing or blocked", failingTests == 0, failingTests == 0 ? "" : $"{failingTests} failing or blocked"),
             new("Every test case has been run", untestedTests == 0 && tests.Count > 0, untestedTests == 0 ? "" : $"{untestedTests} not run yet"),
-            new("No open critical or high bugs", openSevere == 0, openSevere == 0 ? "" : $"{openSevere} open"),
-            new("Stages completed", stages.Count > 0 && completedStages == stages.Count, $"{completedStages} of {stages.Count} complete"),
-            new("No milestone overdue", overdueMilestones == 0, overdueMilestones == 0 ? "" : $"{overdueMilestones} overdue"),
+            bugCount == 0
+                ? new("No open critical or high bugs", false, "No bugs recorded yet.", NotApplicable: true)
+                : new("No open critical or high bugs", openSevere == 0, openSevere == 0 ? "" : $"{openSevere} open"),
+            stages.Count == 0
+                ? new("Stages completed", false, "No stages set up yet.", NotApplicable: true)
+                : new("Stages completed", completedStages == stages.Count, $"{completedStages} of {stages.Count} complete"),
+            milestones.Count == 0
+                ? new("No milestone overdue", false, "No milestones set yet.", NotApplicable: true)
+                : new("No milestone overdue", overdueMilestones == 0, overdueMilestones == 0 ? "" : $"{overdueMilestones} overdue"),
             new("Client meeting scheduled", meetingAhead, meetingAhead ? "" : "Add a client meeting reminder."),
         };
 
-        return Results.Ok(new { ready = checks.All(c => c.Ok), checks });
+        return Results.Ok(new { ready = checks.All(c => c.Ok || c.NotApplicable), checks });
     }
 }

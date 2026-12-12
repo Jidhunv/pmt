@@ -1,5 +1,6 @@
 using DailyTracker.Api.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace DailyTracker.Api.Data;
@@ -18,6 +19,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
     public DbSet<TaskFollowUp> FollowUps => Set<TaskFollowUp>();
     public DbSet<WorkflowEvent> WorkflowEvents => Set<WorkflowEvent>();
     public DbSet<WorkTimer> WorkTimers => Set<WorkTimer>();
+    public DbSet<ItemChange> ItemChanges => Set<ItemChange>();
+    public DbSet<ItemAttachment> Attachments => Set<ItemAttachment>();
+    public DbSet<DayPlan> DayPlans => Set<DayPlan>();
     public DbSet<CustomerContact> CustomerContacts => Set<CustomerContact>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<Client> Clients => Set<Client>();
@@ -37,6 +41,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
     public DbSet<Escalation> Escalations => Set<Escalation>();
     public DbSet<Sprint> Sprints => Set<Sprint>();
     public DbSet<Retrospective> Retrospectives => Set<Retrospective>();
+    public DbSet<KeyRotation> KeyRotations => Set<KeyRotation>();
     public DbSet<LogEntry> Logs => Set<LogEntry>();
     public DbSet<AttendanceSession> Attendance => Set<AttendanceSession>();
     public DbSet<PresentationRecord> Presentations => Set<PresentationRecord>();
@@ -44,6 +49,69 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
     public DbSet<Release> Releases => Set<Release>();
     public DbSet<DocumentRecord> Documents => Set<DocumentRecord>();
     public DbSet<AuditEvent> Audit => Set<AuditEvent>();
+
+    // Who is making the changes in this request, and why. Set by Common.Require and by endpoints that take a reason.
+    public Guid? Actor { get; set; }
+    public string ChangeNote { get; set; } = "";
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken ct = default)
+    {
+        await RecordItemChanges(ct);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, ct);
+    }
+
+    // Compares each item with what was loaded and records the differences people ask about later.
+    private async Task RecordItemChanges(CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var changes = new List<ItemChange>();
+        void Add(Guid item, string stage, string kind, string from, string to, string note = "") => changes.Add(new ItemChange
+        {
+            ItemId = item, At = now, ActorId = Actor, Stage = stage, Kind = kind, From = from, To = to, Note = note,
+        });
+        static string Day(object? d) => d is DateOnly date ? date.ToString("yyyy-MM-dd") : "";
+
+        foreach (var e in ChangeTracker.Entries<WorkItem>().ToList())
+        {
+            var i = e.Entity;
+            if (e.State == EntityState.Added)
+            {
+                Add(i.Id, i.Status, ChangeKinds.Created, "", i.Status);
+                continue;
+            }
+            if (e.State != EntityState.Modified) continue;
+
+            var was = e.Property(x => x.Status).OriginalValue;
+            if (was != i.Status)
+            {
+                var back = ItemStatus.Order(i.Status) < ItemStatus.Order(was);
+                Add(i.Id, i.Status, back ? ChangeKinds.SentBack : ChangeKinds.Moved, was, i.Status, ChangeNote);
+            }
+            var start = e.Property(x => x.StartDate);
+            if (start.OriginalValue != start.CurrentValue)
+                Add(i.Id, i.Status, ChangeKinds.StartDate, Day(start.OriginalValue), Day(start.CurrentValue), ChangeNote);
+            var due = e.Property(x => x.DueDate);
+            if (due.OriginalValue != due.CurrentValue)
+                Add(i.Id, i.Status, ChangeKinds.DueDate, Day(due.OriginalValue), Day(due.CurrentValue), ChangeNote);
+            var estimate = e.Property(x => x.EstimateMinutes);
+            if (estimate.OriginalValue != estimate.CurrentValue)
+                Add(i.Id, i.Status, ChangeKinds.Estimate, $"{estimate.OriginalValue}", $"{estimate.CurrentValue}", ChangeNote);
+            var hold = e.Property(x => x.OnHoldSince);
+            if (hold.OriginalValue is null != hold.CurrentValue is null)
+                Add(i.Id, i.Status, i.OnHoldSince is null ? ChangeKinds.Resumed : ChangeKinds.Held, "", "", i.HoldReason);
+        }
+
+        // People and files change on their own rows, so the item's stage is looked up.
+        async Task<string> StageOf(Guid id) => (await Items.FindAsync([id], ct))?.Status ?? "";
+        foreach (var e in ChangeTracker.Entries<ItemAssignee>().Where(x => x.State is EntityState.Added or EntityState.Deleted).ToList())
+            Add(e.Entity.ItemId, await StageOf(e.Entity.ItemId),
+                e.State == EntityState.Added ? ChangeKinds.Assigned : ChangeKinds.Unassigned, "", e.Entity.UserId.ToString());
+        foreach (var e in ChangeTracker.Entries<ItemAttachment>().Where(x => x.State is EntityState.Added or EntityState.Deleted).ToList())
+            Add(e.Entity.ItemId, await StageOf(e.Entity.ItemId),
+                e.State == EntityState.Added ? ChangeKinds.FileAdded : ChangeKinds.FileRemoved, "", e.Entity.FileName);
+
+        if (changes.Count > 0) ItemChanges.AddRange(changes);
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -60,6 +128,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
             e.Property(x => x.Name).HasMaxLength(120);
             e.Property(x => x.Role).HasMaxLength(64);
             e.Property(x => x.PasswordHash).HasMaxLength(512);
+            e.Property(x => x.HourlyCost).HasPrecision(12, 2);
             e.HasIndex(x => x.SupervisorId);
         });
 
@@ -304,6 +373,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
             e.Property(x => x.ExpectedResult).HasColumnType("text").HasConversion(encrypted);
             e.Property(x => x.ActualResult).HasColumnType("text").HasConversion(encrypted);
             e.Property(x => x.Environment).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.HoldReason).HasColumnType("text").HasConversion(encrypted);
             e.Property(x => x.Type).HasMaxLength(16);
             e.Property(x => x.Status).HasMaxLength(16);
             e.Property(x => x.Severity).HasMaxLength(16);
@@ -320,6 +390,38 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
         {
             e.ToTable("item_assignees");
             e.HasKey(x => new { x.ItemId, x.UserId });
+        });
+
+        b.Entity<ItemChange>(e =>
+        {
+            e.ToTable("item_changes");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).UseIdentityByDefaultColumn();
+            e.Property(x => x.Stage).HasMaxLength(16);
+            e.Property(x => x.Kind).HasMaxLength(16);
+            e.Property(x => x.From).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.To).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.Note).HasColumnType("text").HasConversion(encrypted);
+            e.HasIndex(x => new { x.ItemId, x.At });
+        });
+
+        b.Entity<ItemAttachment>(e =>
+        {
+            e.ToTable("item_attachments");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.FileName).HasColumnType("text").HasConversion(encrypted);
+            e.Property(x => x.Data).HasConversion(
+                new ValueConverter<byte[], byte[]>(plain => cipher.EncryptBytes(plain), stored => cipher.DecryptBytes(stored)),
+                // A stored file is never edited, so comparing references is enough.
+                new ValueComparer<byte[]>((a, b) => ReferenceEquals(a, b), v => v.Length));
+            e.HasIndex(x => x.ItemId);
+            e.HasOne<WorkItem>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<DayPlan>(e =>
+        {
+            e.ToTable("day_plans");
+            e.HasKey(x => new { x.UserId, x.Date, x.ItemId });
         });
 
         b.Entity<WorkTimer>(e =>
@@ -347,6 +449,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, FieldCipher ci
             e.Property(x => x.Note).HasColumnType("text").HasConversion(encrypted);
             e.HasIndex(x => new { x.ItemId, x.At });
             e.HasIndex(x => x.ProjectId);
+        });
+
+        b.Entity<KeyRotation>(e =>
+        {
+            e.ToTable("key_rotations");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.KeyId).HasMaxLength(16);
+            e.HasIndex(x => x.At);
         });
 
         b.Entity<Sprint>(e =>

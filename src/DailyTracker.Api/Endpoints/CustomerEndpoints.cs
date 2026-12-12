@@ -84,6 +84,7 @@ public static class CustomerEndpoints
         var error = DailyTracker.Api.Security.PasswordPolicy.Validate(req.Password, username);
         if (error is not null) return Results.BadRequest(new { error });
         customer.PasswordHash = passwords.Hash(customer, req.Password!);
+        customer.SecurityStamp = Guid.NewGuid();
         db.Users.Add(customer);
         db.ProjectCustomers.Add(new ProjectCustomer
         {

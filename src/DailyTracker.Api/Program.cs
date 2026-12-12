@@ -27,8 +27,8 @@ var builder = WebApplication.CreateBuilder(args);
 var settings = AppSettings.FromEnvironment();
 
 builder.Services.AddSingleton(settings);
-builder.Services.AddSingleton(new FieldCipher(settings.DataKey));
-var secureIds = new SecureIds(settings.DataKey);
+builder.Services.AddSingleton(new FieldCipher(settings.DataKey, settings.PreviousDataKeys));
+var secureIds = new SecureIds(settings.IdKey);
 builder.Services.AddSingleton(secureIds);
 // Every ID in a response or request body is an encrypted token, never a raw GUID.
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new SecureGuidJsonConverter(secureIds)));
@@ -36,6 +36,7 @@ builder.Services.AddSingleton(new AttendanceRules(
     AppSettings.FindZone(settings.TimeZoneId),
     TimeOnly.Parse(settings.LateAfter)));
 builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(settings.ConnectionString));
+builder.Services.AddHostedService<TimerSweep>();
 builder.Services.AddSingleton<PasswordHasher<AppUser>>();
 builder.Services.AddSingleton<PasswordService>();
 builder.Services.AddSingleton<TokenService>();
@@ -69,6 +70,13 @@ builder.Services.AddRateLimiter(o =>
 
 builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(365));
 builder.Services.AddProblemDetails();
+// Compress the page files only (HTML, CSS, JavaScript, SVG). JSON API replies are never compressed, because they carry
+// per-user data mixed with input and compression there can leak secrets (BREACH). Static files hold no secrets.
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;
+    o.MimeTypes = new[] { "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml" };
+});
 
 var app = builder.Build();
 
@@ -123,8 +131,10 @@ app.Use(async (ctx, next) =>
     h["X-Content-Type-Options"] = "nosniff";
     h["X-Frame-Options"] = "DENY";
     h["Referrer-Policy"] = "no-referrer";
-    h["Permissions-Policy"] = "camera=(), geolocation=(), payment=(), usb=()";
+    h["Permissions-Policy"] = "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)";
     h["Cross-Origin-Opener-Policy"] = "same-origin";
+    h["Cross-Origin-Resource-Policy"] = "same-origin";
+    h["X-Permitted-Cross-Domain-Policies"] = "none";
     h["Content-Security-Policy"] =
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
         "connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
@@ -138,10 +148,12 @@ if (!app.Environment.IsDevelopment())
 }
 app.UseHttpsRedirection();
 app.UseDefaultFiles();
+app.UseResponseCompression();
 // Static files hold no secrets. The browser keeps them but checks with the server each time (ETag), so updates still load.
 app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers["Cache-Control"] = "no-cache" });
 // Decrypt ID tokens in URLs before routing. Explicit UseRouting keeps the rewritten path in effect.
 app.UseMiddleware<SecureIdMiddleware>();
+app.UseMiddleware<InputGuardMiddleware>();
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -169,6 +181,8 @@ app.MapReportEndpoints();   // reports and exports
 app.MapOpsEndpoints();      // daily operations and security checks, and the standing controls
 app.MapReleaseEndpoints();  // production releases: documentation, rollback plan, customer notice, approval and post-check
 app.MapTimerEndpoints();    // time spent per developer on each task: start, stop, and totals
+app.MapMyDayEndpoints();    // today's assignment, yesterday's work, what needs attention, and the time and efficiency report
+app.MapItemRecordEndpoints(); // an item's history by stage, its attachments, and keeping it aside
 app.MapChecklistEndpoints(); // checklist master (document store) and the answers per project and per day
 app.MapAiEndpoints();        // AI drafts from the active model: business case and test cases, saved only when accepted
 app.MapAiSettingsEndpoints(); // AI models page: choose the model, its address and key, and whether cloud use is allowed

@@ -24,7 +24,7 @@ public class ImportAndInsightTests(AppFixture app) : IClassFixture<AppFixture>
 
     private static async Task<string> ProjectAsync(HttpClient admin, string name)
     {
-        var r = await admin.PostAsJsonAsync("/api/projects", new { name });
+        var r = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name });
         r.EnsureSuccessStatusCode();
         return Json(await r.Content.ReadAsStringAsync()).GetProperty("id").GetString()!;
     }
@@ -223,14 +223,20 @@ public class ImportAndInsightTests(AppFixture app) : IClassFixture<AppFixture>
         cmd.CommandText = "SELECT \"BusinessCase\" FROM items WHERE \"BusinessCase\" <> ''";
         await using var reader = await cmd.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
-        do Assert.StartsWith("enc:v1:", reader.GetString(0)); while (await reader.ReadAsync());
+        do Assert.StartsWith("enc:v2:", reader.GetString(0)); while (await reader.ReadAsync());
     }
 
     [Fact]
     public async Task SupervisorSeesTheirLineAndAMemberSeesOnlyThemselves()
     {
         using var admin = await AdminAsync();
-        var (bossId, boss) = await PersonAsync(admin, "member");
+        // A lead who sees the reports of their reporting line, and nobody else's (managers see everyone).
+        (await admin.PostAsJsonAsync("/api/admin/roles", new
+        {
+            key = "lead-test", name = "Lead test", description = "reporting line only",
+            permissions = new[] { "team.view", "reports.own", "reports.team" },
+        })).EnsureSuccessStatusCode();
+        var (bossId, boss) = await PersonAsync(admin, "lead-test");
         var (reportId, report) = await PersonAsync(admin, "member", bossId);
         var (outsiderId, _) = await PersonAsync(admin, "member");
 
@@ -251,7 +257,7 @@ public class ImportAndInsightTests(AppFixture app) : IClassFixture<AppFixture>
 
         // The analytics follow the same line: someone outside it cannot be asked for by ID.
         Assert.Equal(HttpStatusCode.NotFound, (await boss.GetAsync($"/api/reports/insights?userId={outsiderId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await report.GetAsync($"/api/reports/insights?userId={bossId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await report.GetAsync($"/api/reports/insights?userId={bossId}")).StatusCode);
         var insight = Json(await boss.GetStringAsync($"/api/reports/insights?userId={reportId}"));
         Assert.Equal(2m, insight.GetProperty("totals").GetProperty("hours").GetDecimal());
 

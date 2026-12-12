@@ -77,7 +77,8 @@ public static class ProjectForecast
                 : -(Calc.WorkingDays(deadline.Value, finish) - 1);
             status = finish <= deadline.Value ? "on-track" : "at-risk";
         }
-        if (rows.Count == 0) status = deadline is null ? "no-deadline" : "on-track";
+        // With no open work there is nothing to forecast: no finish date is given, rather than today's date.
+        if (rows.Count == 0) status = "nothing-to-forecast";
 
         return new Result(remaining, people, needed, finish, deadline, status, slack, rows);
     }

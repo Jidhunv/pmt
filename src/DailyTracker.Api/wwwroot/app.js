@@ -1,12 +1,13 @@
-// Daily Tracker front end. One script, no external code. Everything a person sees is filtered by their permissions.
+// Daily Tracker front end. Plain scripts, no external code: flow.js (timers, board, history), guide.js (the helper) and this file. Everything a person sees is filtered by their permissions.
 
 const KIND = { work: 'Work', fix: 'Bug fix', feature: 'Feature progress', note: 'Note', blocker: 'Blocker' };
 const STEPS = {
   started: 'Started', finished: 'Finished', 'given-for-testing': 'Given for testing', reworked: 'Reworked',
+  certified: 'Certified for production', accepted: 'Accepted by the client',
   'pre-production': 'Pre-production testing', 'user-acceptance': 'User acceptance',
   'moved-to-production': 'Moved to production', 'client-confirmed': 'Client confirmed', 'client-feedback': 'Client feedback',
 };
-const STATUS = { open: 'Open', 'in-progress': 'In progress', fixed: 'Fixed', done: 'Done' };
+const STATUS = Object.fromEntries(STAGES); // the stages work goes through, from flow.js
 const STAGE_STATUS = { 'not-started': 'Not started', 'in-progress': 'In progress', completed: 'Completed' };
 const PROJECT_ROLES = { owner: 'Owner', lead: 'Lead', developer: 'Developer', tester: 'Tester', 'uat-approver': 'UAT approver', observer: 'Observer' };
 const CHANNELS = { call: 'Call', email: 'Email', meeting: 'Meeting', visit: 'Visit', portal: 'Portal' };
@@ -69,7 +70,7 @@ const itemById = id => items.find(i => i.id === id);
 const customers = () => people.filter(p => p.role === 'customer');
 const teamPeople = () => people.filter(p => p.role !== 'customer');
 const today = () => meta.today;
-const dayAfter = (iso, n) => { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const dayAfter = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }; // in UTC, so no time zone can shift the day
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5);
 const fmtDate = iso => iso ? new Date(iso.length === 10 ? iso + 'T00:00:00' : iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const fmtDT = iso => iso ? new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -88,6 +89,16 @@ const opts = (list, selected = '', empty = '') =>
   list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(selected ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
 const field = (label, inner, help = '') =>
   `<div class="field"><span class="lbl">${esc(label)}</span>${inner}${help ? `<span class="help">${esc(help)}</span>` : ''}</div>`;
+// Inline message under one field. The message stays until the field is fixed or the form is sent again.
+function setFieldError(control, msg) {
+  const f = control?.closest('.field');
+  if (!f) return;
+  let note = f.querySelector(':scope > .field-error');
+  if (!msg) { note?.remove(); control.removeAttribute('aria-invalid'); return; }
+  if (!note) { note = document.createElement('span'); note.className = 'field-error'; note.setAttribute('role', 'alert'); f.appendChild(note); }
+  note.textContent = msg;
+  control.setAttribute('aria-invalid', 'true');
+}
 const card = (title, body, extra = '') => `<section class="card"><h2>${esc(title)}</h2>${extra}${body}</section>`;
 const collapsible = (title, body, open = true, note = '') =>
   `<details class="section" ${open ? 'open' : ''}><summary><span>${esc(title)}</span>${note ? `<small class="muted">${note}</small>` : ''}</summary><div class="section-body">${body}</div></details>`;
@@ -103,13 +114,19 @@ function toast(msg) {
 }
 
 // ---------- API ----------
+// Each render gets a number. A page load that finishes after the person has moved on is dropped,
+// so a slow reply for an old page cannot paint over the page that is now open.
+let routeSeq = 0;
+
 async function api(method, path, body) {
+  const seq = routeSeq;
   const res = await fetch(path, {
     method,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  if (method === 'GET' && seq !== routeSeq) { const stale = new Error('stale'); stale.stale = true; throw stale; }
   if (res.status === 401 && token) { writeToken(null); location.reload(); }
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (${res.status})`);
@@ -160,6 +177,130 @@ const COMMON_FIXES = {
   dont: "don't", doesnt: "doesn't", didnt: "didn't", cant: "can't", wont: "won't", isnt: "isn't", arent: "aren't",
   wasnt: "wasn't", couldnt: "couldn't", shouldnt: "shouldn't", wouldnt: "wouldn't", thats: "that's",
   whats: "what's", theres: "there's", lets: "let's", im: "I'm", ive: "I've", youre: "you're", theyre: "they're",
+  fixd: 'fixed', tsting: 'testing', thsi: 'this', hte: 'the', adn: 'and', taht: 'that', waht: 'what', hwo: 'how',
+  jsut: 'just', becasue: 'because', whcih: 'which', wnat: 'want', knwo: 'know', peopel: 'people', recieved: 'received',
+  mesage: 'message', reponse: 'response', lenght: 'length', prject: 'project', deadine: 'deadline', meetng: 'meeting',
+  updtae: 'update', chnage: 'change', resovled: 'resolved', tesst: 'test', testng: 'testing', bugg: 'bug',
+
+  abscence: 'absence',
+  absense: 'absence',
+  acheive: 'achieve',
+  achive: 'achieve',
+  agian: 'again',
+  alredy: 'already',
+  allready: 'already',
+  alwasy: 'always',
+  annualy: 'annually',
+  aparently: 'apparently',
+  apparant: 'apparent',
+  arguement: 'argument',
+  atention: 'attention',
+  beautifull: 'beautiful',
+  buisness: 'business',
+  bussiness: 'business',
+  carrer: 'career',
+  chcek: 'check',
+  collegue: 'colleague',
+  commited: 'committed',
+  comitted: 'committed',
+  completly: 'completely',
+  decison: 'decision',
+  definate: 'definite',
+  dependant: 'dependent',
+  diffrent: 'different',
+  dissapear: 'disappear',
+  dissappear: 'disappear',
+  dissapoint: 'disappoint',
+  equiptment: 'equipment',
+  excercise: 'exercise',
+  familar: 'familiar',
+  finaly: 'finally',
+  foward: 'forward',
+  freind: 'friend',
+  fullfil: 'fulfil',
+  happend: 'happened',
+  hapen: 'happen',
+  immediatly: 'immediately',
+  imediately: 'immediately',
+  incidently: 'incidentally',
+  infomation: 'information',
+  intresting: 'interesting',
+  knowlege: 'knowledge',
+  occurance: 'occurrence',
+  ocurred: 'occurred',
+  orignal: 'original',
+  persistant: 'persistent',
+  posession: 'possession',
+  prefered: 'preferred',
+  probly: 'probably',
+  proffesional: 'professional',
+  realy: 'really',
+  reccomend: 'recommend',
+  refrence: 'reference',
+  relevent: 'relevant',
+  remeber: 'remember',
+  schedual: 'schedule',
+  scedule: 'schedule',
+  similer: 'similar',
+  sincerly: 'sincerely',
+  speach: 'speech',
+  suprise: 'surprise',
+  threshhold: 'threshold',
+  tomorow: 'tomorrow',
+  transfered: 'transferred',
+  unforseen: 'unforeseen',
+  usualy: 'usually',
+  vehical: 'vehicle',
+  whereever: 'wherever',
+  acceptible: 'acceptable',
+  accesible: 'accessible',
+  adquate: 'adequate',
+  apropriate: 'appropriate',
+  arrangment: 'arrangement',
+  assesment: 'assessment',
+  assigment: 'assignment',
+  buget: 'budget',
+  comparision: 'comparison',
+  compatable: 'compatible',
+  convienient: 'convenient',
+  docuemnt: 'document',
+  documnet: 'document',
+  emmediately: 'immediately',
+  experiance: 'experience',
+  grammer: 'grammar',
+  gaurantee: 'guarantee',
+  inital: 'initial',
+  maintenence: 'maintenance',
+  nto: 'not',
+  wehn: 'when',
+  yuo: 'you',
+  ahve: 'have',
+  shoudl: 'should',
+  coudl: 'could',
+  woudl: 'would',
+  bwteen: 'between',
+  thnik: 'think',
+  somtimes: 'sometimes',
+  frist: 'first',
+  upadte: 'update',
+  sucessful: 'successful',
+  wiht: 'with',
+  succes: 'success',
+  usefull: 'useful',
+  wrting: 'writing',
+  lookin: 'looking',
+  pleae: 'please',
+  plese: 'please',
+  thnaks: 'thanks',
+  thx: 'thanks',
+  tesitng: 'testing',
+  tetsing: 'testing',
+  tessting: 'testing',
+  proj: 'project',
+  beacuse: 'because',
+  dosent: "doesn't",
+  dealy: 'delay',
+  chagne: 'change',
 };
 
 function cleanSentence(s) {
@@ -225,7 +366,7 @@ function bindVoice(root) {
       } catch {
         if (el.value !== before) return;
         el.value = tidyText(el.value);
-        toast('The writing assistant is not available, so basic tidying was used');
+        toast('The writing assistant is not available. Only spacing, capitals and common typos were fixed; full spelling was not checked.');
       } finally {
         tidy.disabled = false;
         tidy.textContent = '✎ Polish text';
@@ -258,7 +399,16 @@ function bindVoice(root) {
           for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) said += e.results[i][0].transcript;
           el.value = `${el.value.trim()} ${said.trim()}`.trim();
         };
-        rec.onerror = e => toast(`Voice: ${e.error}`);
+        rec.onerror = e => {
+          const why = {
+            'not-allowed': 'The microphone is blocked. Allow it for this site in the browser settings, or type instead.',
+            'service-not-allowed': 'Speech recognition is blocked in this browser. Type instead.',
+            'audio-capture': 'No microphone was found. Connect one, or type instead.',
+            'no-speech': 'No speech was heard. Try again, or type instead.',
+            'network': 'Speech recognition needs a connection. Type instead.',
+          }[e.error] || `Voice input stopped (${e.error}). Type instead.`;
+          toast(why);
+        };
         rec.onend = () => {
           rec = null;
           btn.textContent = '🎤 Speak';
@@ -284,8 +434,12 @@ function bindVoice(root) {
 function onSubmit(selector, handler, done) {
   const f = $(selector);
   if (!f) return;
+  const button = f.querySelector('button:not([type="button"])');
   f.onsubmit = async e => {
     e.preventDefault();
+    // The button shows the save is running and cannot be pressed twice.
+    const label = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = 'Saving…'; }
     try {
       await handler(Object.fromEntries(new FormData(f)), f);
       if (done) toast(done);
@@ -293,6 +447,8 @@ function onSubmit(selector, handler, done) {
     } catch (err) {
       toast(err.message);
       if (err.missing?.length) showMissing(err.missing);
+    } finally {
+      if (button) { button.disabled = false; button.textContent = label; }
     }
   };
 }
@@ -348,25 +504,31 @@ app.addEventListener('click', async e => {
 });
 
 // ---------- Session ----------
-function showLogin(message = '') {
+function showLogin(message = '', username = '') {
   nav.hidden = true;
   logoutBtn.hidden = true;
   who.textContent = '';
-  app.innerHTML = `<section class="card narrow">
-    <h1>Log in</h1>
-    <form class="stack" id="login">
-      ${field('Username', '<input name="username" autocomplete="username" required maxlength="64">')}
-      ${field('Password', '<input name="password" type="password" autocomplete="current-password" required maxlength="128">')}
-      <div class="actions"><button>Log in</button></div>
-      <p class="error">${esc(message)}</p>
-    </form></section>`;
+  app.innerHTML = `<div class="login-wrap">
+    <section class="card login-card" aria-labelledby="login-title">
+      <div class="login-brand"><span class="login-mark" aria-hidden="true">PM</span>
+        <div><b>Project Management Tracker</b><small class="muted">Sign in to continue</small></div></div>
+      <h1 id="login-title">Log in</h1>
+      <form class="stack" id="login">
+        ${field('Username', `<input name="username" autocomplete="username" required maxlength="64" value="${esc(username)}">`)}
+        ${field('Password', '<input name="password" type="password" autocomplete="current-password" required maxlength="128">')}
+        <div class="actions"><button class="login-submit">Log in</button></div>
+        <p class="error" role="alert">${esc(message)}</p>
+      </form>
+    </section></div>`;
   $('#login').onsubmit = async e => {
     e.preventDefault();
     try {
       const r = await api('POST', '/api/auth/login', Object.fromEntries(new FormData(e.target)));
       writeToken(r.token);
+      // Every login opens on the start page for the role (see startPage), not the page the last session ended on.
+      history.replaceState(null, '', location.pathname);
       await start();
-    } catch (err) { showLogin(err.message); }
+    } catch (err) { showLogin(err.message, String(new FormData(e.target).get('username') || '')); }
   };
 }
 
@@ -387,6 +549,7 @@ async function loadAll() {
   people = p.people;
   projects = pr.projects;
   items = it.items;
+  itemsAt = Date.now();
 }
 
 async function start() {
@@ -397,17 +560,29 @@ async function start() {
     writeToken(null);
     return showLogin('Your session ended. Please log in again.');
   }
+  // A fresh login has no page in the address: start on the page for this role (see startPage).
+  if (!parseRoute().page) history.replaceState(null, '', `${location.pathname}#/${isCustomer() ? 'portal' : startPage()}`);
   nav.hidden = false;
   logoutBtn.hidden = false;
-  who.innerHTML = `<a href="#/account" class="who-link">${esc(`${me.name} · ${roleName(me.role)}${meta.openSession ? ' · logged in' : ''}`)}</a>`;
+  // The name once; the role is added only when it says something different from the name.
+  const roleLabel = roleName(me.role);
+  const who1 = me.name === roleLabel ? me.name : `${me.name} · ${roleLabel}`;
+  who.innerHTML = `<a href="#/account" class="who-link">${esc(who1)}</a>`;
   buildNav();
+  paintRunning();
+  paintKeyAlert();
+  paintBell();
   await render();
+  startGuide();
 }
 
-function roleName(key) { return key === 'admin' ? 'Administrator' : key === 'manager' ? 'Manager' : key === 'member' ? 'Team member' : key === 'customer' ? 'Client' : key; }
+function roleName(key) { return key === 'admin' ? 'Super admin' : key === 'manager' ? 'Manager' : key === 'member' ? 'Team member' : key === 'customer' ? 'Client' : key; }
 
 async function refresh() {
   await loadAll();
+  paintRunning();
+  paintKeyAlert();
+  paintBell();
   await render();
 }
 
@@ -423,38 +598,40 @@ const PAGES = [
   { key: 'day', label: 'My day', group: 'My work', show: () => can('log.work') && !isCustomer() },
   { key: 'tasks', label: 'Tasks', group: 'My work', show: () => can('team.view') },
   { key: 'projects', label: 'Projects', group: 'Projects', show: () => can('team.view') },
-  { key: 'work', label: 'Epics, stories & bugs', group: 'Work', show: () => can('team.view') },
+  { key: 'work', label: 'Features & bugs', group: 'Work', show: () => can('team.view') },
   { key: 'sprints', label: 'Sprints', group: 'Work', show: () => can('team.view') },
   { key: 'search', label: 'Search items', group: 'Work', show: () => can('team.view') },
-  { key: 'team', label: 'Team day', group: 'Team', show: () => can('team.view') },
-  { key: 'morning', label: 'Morning report', group: 'Team', show: () => can('reports.team') },
-  { key: 'insights', label: 'Insights', group: 'Team', show: () => can('reports.team') },
+  { key: 'team', label: 'Team day', group: 'My work', show: () => can('team.view') },
+  { key: 'morning', label: 'Morning report', group: 'Reports', show: () => can('reports.team') },
+  { key: 'time', label: 'Time and efficiency', group: 'Reports', show: () => can('reports.own') || can('reports.team') || can('reports.compare') },
+  { key: 'insights', label: 'Insights', group: 'Reports', show: () => can('reports.team') },
   { key: 'clients', label: 'Clients', group: 'Clients', show: () => can('team.view') },
   { key: 'reports', label: 'Reports', group: 'Reports', show: () => can('reports.team') || can('reports.management') || can('reports.export') },
-  { key: 'products', label: 'Products', group: 'Admin', show: () => can('team.view') },
-  { key: 'customers', label: 'Client access', group: 'Admin', show: () => can('team.view') },
-  { key: 'checklists', label: 'Checklists', group: 'Admin', show: () => can('team.view') },
-  { key: 'ai', label: 'AI models', group: 'Admin', show: () => can('ai.manage') },
-  { key: 'users', label: 'Users', group: 'Admin', show: () => can('users.manage') },
-  { key: 'roles', label: 'Roles', group: 'Admin', show: () => can('roles.manage') },
-  { key: 'audit', label: 'Audit trail', group: 'Admin', show: () => can('audit.view') },
-  { key: 'portal', label: 'My projects', group: 'Client', show: () => can('portal.use') },
+  { key: 'products', label: 'API integrations', group: 'Settings', show: () => can('team.view') },
+  { key: 'customers', label: 'Client logins', group: 'Settings', show: () => can('team.view') },
+  { key: 'checklists', label: 'Checklists', group: 'Settings', show: () => can('team.view') },
+  { key: 'ai', label: 'AI models', group: 'Settings', show: () => can('ai.manage') },
+  { key: 'users', label: 'Users', group: 'Settings', show: () => can('users.manage') },
+  { key: 'roles', label: 'Roles', group: 'Settings', show: () => can('roles.manage') },
+  { key: 'audit', label: 'Audit trail', group: 'Settings', show: () => can('audit.view') },
+  // Client portal page. Staff who also have the portal permission (such as the super admin) do not need it in the header.
+  { key: 'portal', label: 'My projects', group: 'Client', show: () => can('portal.use') && !can('team.view') },
   { key: 'account', label: 'My account', group: 'Account', show: () => true },
+  { key: 'manual', label: 'User manual', group: 'Help', show: () => true },
 ];
 
-// The header shows the main areas, and three submenus so it stays on one line: Work, Team and Admin.
-const MAIN_NAV = ['home', 'day', 'tasks', 'projects', 'clients',
+// The header shows the everyday areas (including Team day) and three submenus: Work (features, bugs, sprints, search), Reports (morning report, time, insights, reports) and Settings (users, roles, client logins, checklists, AI models, API integrations, audit).
+const MAIN_NAV = ['home', 'day', 'team', 'tasks', 'projects', 'clients',
   { menu: 'Work', items: ['work', 'sprints', 'search'] },
-  { menu: 'Team', items: ['team', 'morning', 'insights'] },
-  'reports',
-  { menu: 'Admin', items: ['products', 'customers', 'checklists', 'ai', 'users', 'roles', 'audit'] },
-  'portal'];
+  { menu: 'Reports', items: ['morning', 'time', 'insights', 'reports'] },
+  { menu: 'Settings', items: ['users', 'roles', 'customers', 'products', 'checklists', 'ai', 'audit'] },
+  'portal', 'manual'];
 
 function buildNav() {
   const shown = new Set(PAGES.filter(p => p.show()).map(p => p.key));
   const link = key => {
     const p = PAGES.find(x => x.key === key);
-    return `<a href="#/${p.key}" data-page="${p.key}" class="${p.group === 'Clients' ? 'nav-clients' : ''}">${esc(p.label)}</a>`;
+    return `<a href="#/${p.key}" data-page="${p.key}">${esc(p.label)}</a>`;
   };
   nav.innerHTML = MAIN_NAV.map(entry => {
     if (typeof entry === 'string') return shown.has(entry) ? link(entry) : '';
@@ -462,6 +639,15 @@ function buildNav() {
     return kids.length ? `<details class="nav-menu"><summary>${esc(entry.menu)}</summary><div class="nav-drop">${kids.map(link).join('')}</div></details>` : '';
   }).join('');
 }
+
+// A submenu that would run past the right edge of the window opens aligned to its right side.
+nav.addEventListener('toggle', e => {
+  const d = e.target;
+  if (!d.open || !d.classList.contains('nav-menu')) return;
+  const drop = d.querySelector('.nav-drop');
+  drop.classList.remove('flip');
+  if (drop.getBoundingClientRect().right > document.documentElement.clientWidth - 8) drop.classList.add('flip');
+}, true);
 
 // A submenu closes when a link in it is chosen, or when the person clicks elsewhere.
 nav.addEventListener('click', e => {
@@ -482,46 +668,62 @@ const VIEWS = {
   '': viewHome, home: viewHome, day: viewToday, tasks: viewTasks, item: viewItem, projects: viewProjects, project: viewProject,
   products: viewProducts, checklists: viewChecklists, ai: viewAi,
   sprints: viewSprints, work: viewWork, team: viewTeam, morning: viewMorning, search: viewSearch, insights: viewInsights, clients: viewClientList, client: viewClient,
-  customers: viewCustomers, reports: viewReports,
+  customers: viewCustomers, reports: viewReports, board: viewBoard, attention: viewAttention, time: viewTime,
   users: viewUsers, roles: viewRoles, audit: viewAudit, portal: viewPortal, portalProject: viewPortalProject,
-  account: viewAccount,
+  account: viewAccount, manual: viewManual,
 };
 
 async function render() {
   if (!token) return;
   let { page, id, params } = parseRoute();
-  if (isCustomer() && page !== 'portal' && page !== 'portalProject' && page !== 'account') {
+  // Clients may open only their own pages. The manual is shared with everyone, so the menu's link to it works for them too.
+  if (isCustomer() && page !== 'portal' && page !== 'portalProject' && page !== 'account' && page !== 'manual') {
     location.hash = '#/portal';
     return;
   }
   if (isCustomer() && page === 'project') page = 'portalProject';
   if (page === '' && isCustomer()) page = 'portal';
+  if (page === '') page = startPage();
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.page === page || (page === 'item' && a.dataset.page === 'tasks') || (page === 'project' && a.dataset.page === 'projects') || (page === 'client' && a.dataset.page === 'clients') || (page === 'portalProject' && a.dataset.page === 'portal')));
   // A submenu's title is highlighted while one of its pages is open.
   nav.querySelectorAll('details.nav-menu').forEach(d => d.querySelector('summary').classList.toggle('on', !!d.querySelector('a.on')));
   const view = VIEWS[page] || viewToday;
+  const seq = ++routeSeq;
+  // The loading line shows at once; the new page replaces it when its data arrives.
+  app.setAttribute('aria-busy', 'true');
+  // The old page is cleared at once, so the person sees that the page is changing rather than stale content.
+  app.innerHTML = '<p class="loading muted" role="status">Loading…</p>';
   try {
     await view(id, params);
+    if (seq !== routeSeq) return; // the person has moved on; a newer render owns the page
     // Bar widths are set from script, because the Content-Security-Policy blocks inline style attributes.
     $$('[data-w]').forEach(el => { el.style.width = `${el.dataset.w}%`; });
     $$('[data-left]').forEach(el => { el.style.left = `${el.dataset.left}%`; });
   } catch (err) {
+    if (err.stale || seq !== routeSeq) return;
     app.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  } finally {
+    if (seq === routeSeq) app.removeAttribute('aria-busy');
   }
 }
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', async () => { await render(); window.scrollTo(0, 0); document.dispatchEvent(new CustomEvent('routechange')); });
 
 // ---------- Shared pieces ----------
-function logForm(preItem = '') {
+// locked: the day has been presented, so the fields are disabled and nothing can be saved.
+function logForm(preItem = '', locked = false) {
   const open = items.filter(i => ['open', 'in-progress'].includes(i.status));
-  return `<form class="stack" data-log>
+  const off = locked ? 'disabled' : '';
+  return `<form class="stack" data-log novalidate ${locked ? 'aria-disabled="true"' : ''}>
+    ${locked ? `<p class="notice-line"><b>Your day is presented and locked.</b> You cannot add or delete logs for it. Ask your manager if something needs to change.</p>` : ''}
+    <fieldset class="plain-fieldset" ${off}>
     <div class="grid3">
       ${field('What kind of work', `<select name="kind">${opts(Object.entries(KIND))}</select>`)}
-      ${field('Linked to', `<select name="itemId">${opts(open.map(i => [i.id, `${i.type}: ${i.title}`]), preItem, '— nothing in particular —')}</select>`)}
-      ${field('Hours', '<input name="hours" type="number" min="0" max="24" step="0.25" placeholder="0">')}
+      ${field('Linked to', `<select name="itemId" data-link-item>${opts(open.map(i => [i.id, `${i.type}: ${i.title}`]), preItem, '— not linked —')}</select>`, 'Required for Work. Pick the item this work is for.')}
+      ${field('Hours', '<input name="hours" type="number" min="0" max="24" step="0.25" placeholder="0" inputmode="decimal">', 'Between 0 and 24, such as 0.5, 1, 2 or 8.')}
     </div>
-    ${field('What did you do today?', '<textarea name="text" rows="3" maxlength="5000" data-voice required placeholder="Describe the work, or press Speak"></textarea>')}
-    <div class="actions"><button>Save my log</button></div>
+    ${field('What did you do today?', '<textarea name="text" rows="3" maxlength="5000" data-voice required aria-required="true" placeholder="Describe the work, or press Speak"></textarea>')}
+    <div class="actions"><button ${off}>${locked ? 'Day locked' : 'Save my log'}</button></div>
+    </fieldset>
   </form>`;
 }
 
@@ -533,43 +735,9 @@ function logList(logs, own = true) {
       <div class="meta">${tag(KIND[l.kind] || l.kind)}${l.hours ? tag(`${l.hours} h`) : ''}
         ${item ? `<a href="#/item/${item.id}">${esc(item.type)}: ${esc(item.title)}</a>` : ''}</div>
       <p>${esc(l.text)}</p>
-      <small class="muted">${esc(personName(l.userId))} · ${fmtTime(l.createdAt)}${own && l.userId === me.id ? ` · <button class="link" data-del-log="${l.id}">delete</button>` : ''}</small>
+      <small class="muted">${esc(personName(l.userId))} · ${fmtTime(l.createdAt)}${own && l.userId === me.id ? ` · <button class="link" data-del-log="${l.id}" data-log-text="${esc(l.text.slice(0, 60))}">delete</button>` : ''}</small>
     </li>`;
   }).join('')}</ul>`;
-}
-
-function taskRows(list) {
-  if (!list.length) return empty('Nothing here.');
-  return `<div class="scroll"><table><thead><tr>
-    <th>Title</th><th>Project</th><th>Assigned to</th><th>Assigned by</th><th>Start</th><th>Due</th><th>Status</th></tr></thead><tbody>
-    ${list.map(i => {
-      const late = i.dueDate && i.dueDate < today() && !['fixed', 'done'].includes(i.status);
-      return `<tr>
-        <td><a href="#/item/${i.id}">${esc(i.title)}</a>${i.storyPoints ? ` ${tag(`${i.storyPoints} pts`)}` : ''}</td>
-        <td>${esc(projectName(i.projectId))}</td>
-        <td>${i.assignees.length ? i.assignees.map(a => `<span class="person">${esc(a.name)}</span>`).join(' ') : '<span class="muted">Nobody yet</span>'}</td>
-        <td>${i.assignees.length ? [...new Set(i.assignees.map(a => a.assignedByName))].map(n => esc(n)).join(', ') : '<span class="muted">—</span>'}</td>
-        <td>${fmtDate(i.startDate)}</td>
-        <td class="${late ? 'late' : ''}">${fmtDate(i.dueDate)}${late ? ' · overdue' : ''}</td>
-        <td>${tag(STATUS[i.status] || i.status, ['fixed', 'done'].includes(i.status) ? 'ok' : '')}</td>
-      </tr>`;
-    }).join('')}</tbody></table></div>`;
-}
-
-function bugRows(list) {
-  if (!list.length) return empty('No bugs here.');
-  return `<div class="scroll"><table><thead><tr><th>Bug</th><th>Project</th><th>Feature</th><th>Severity</th><th>Status</th><th>Raised by</th></tr></thead><tbody>
-    ${list.map(b => {
-      const f = itemById(b.parentId);
-      return `<tr>
-        <td><a href="#/item/${b.id}">${esc(b.title)}</a></td>
-        <td>${esc(projectName(b.projectId))}</td>
-        <td>${f ? `<a href="#/item/${f.id}">${esc(f.title)}</a>` : '<span class="muted">—</span>'}</td>
-        <td>${tag(b.severity || '', `sev-${b.severity}`)}</td>
-        <td>${tag(STATUS[b.status] || b.status, ['fixed', 'done'].includes(b.status) ? 'ok' : '')}</td>
-        <td>${b.source === 'customer' ? tag('Client', 'ok') : esc(b.assignees[0]?.name || '')}</td>
-      </tr>`;
-    }).join('')}</tbody></table></div>`;
 }
 
 function sprintOptions(projectId, selected = '') {
@@ -579,88 +747,147 @@ let sprintsCache = [];
 
 // ---------- Dashboard: the landing page after login ----------
 // Shows only what is assigned to you, or to someone below you in the reporting line.
-// The developer's own view: today's tasks, what was completed yesterday (with the time), and what is still pending.
-function myWorkHtml(w) {
-  const rows = (list, withAt) => {
-    if (!list.length) return empty('Nothing here.');
-    return `<div class="scroll"><table><thead><tr><th>Title</th><th>Project</th><th>Status</th><th>Due</th>${withAt ? '<th>Finished at</th>' : ''}</tr></thead><tbody>
-      ${list.map(i => `<tr><td><a href="#/item/${i.id}">${esc(i.title)}</a>${i.acceptanceCriteria ? `<br><span class="muted">Accept when: ${esc(i.acceptanceCriteria)}</span>` : ''}</td>
-        <td>${esc(i.project)}</td><td>${tag(STATUS[i.status] || i.status)}</td><td>${fmtDate(i.dueDate)}</td>
-        ${withAt ? `<td>${fmtDT(i.at)}</td>` : ''}</tr>`).join('')}
-      </tbody></table></div>`;
-  };
-  return `<section class="card">
-    ${card(`Today's tasks (${w.todayTasks.length})`, rows(w.todayTasks, false))}
-    ${card(`Completed yesterday, ${fmtDate(w.yesterday)} (${w.completedYesterday.length})`, rows(w.completedYesterday, true))}
-    ${card(`Pending (${w.pending.length})`, rows(w.pending, false))}
-  </section>`;
-}
-
 async function viewHome() {
   const d = await api('GET', '/api/dashboard');
-  const mine = await api('GET', '/api/me/work');
+  const attention = can('team.view') ? (await api('GET', '/api/attention?scope=team')).rows : [];
   const kindTile = (label, row) => `<div class="kpi">
-    <b>${row.pending}</b><span>${esc(label)} pending</span>
+    <b data-count="${row.pending}">${row.pending}</b><span>${esc(label)} pending</span>
     <span class="bar small"><i data-w="${row.percentAchieved}"></i></span>
     <span class="muted">${row.achieved} achieved · ${row.percentAchieved}%</span></div>`;
 
-  const totalPending = d.achievement.reduce((s, r) => s + r.pending, 0);
-  const totalAchieved = d.achievement.reduce((s, r) => s + r.achieved, 0);
+  // Items only: project stages are counted separately, so the header and the type tiles add up.
+  const items = d.achievement.filter(r => r.kind !== 'project');
+  const totalPending = items.reduce((s, r) => s + r.pending, 0);
+  const totalAchieved = items.reduce((s, r) => s + r.achieved, 0);
   const overallPct = totalPending + totalAchieved === 0 ? 0 : Math.round(100 * totalAchieved / (totalPending + totalAchieved));
 
-  const stageRows = d.projectStages.map(s => `<tr><td>${esc(s.stage)}</td><td>${s.notStarted}</td><td>${s.inProgress}</td><td>${s.completed}</td></tr>`).join('');
-  const taskRows2 = d.taskStages.map(s => `<tr><td>${esc(s.label)}</td><td>${s.count}</td></tr>`).join('');
-  const peopleRows = d.people.map(p => `<tr><td>${esc(p.name)}</td><td>${p.pendingTasks}</td><td>${p.pendingBugs}</td><td>${p.pendingFeatures}</td><td class="${p.overdue ? 'late' : ''}">${p.overdue}</td></tr>`).join('');
+  // Overdue items, most overdue first (the server sorts by due date, undated last).
+  const overdueRows = attention.filter(r => r.kind === 'overdue' && r.itemId);
+  const stageRows = d.projectStages.map(s => `<tr><td>${esc(s.stage)}</td><td class="num">${s.notStarted}</td><td class="num">${s.inProgress}</td><td class="num">${s.completed}</td></tr>`).join('');
+  const taskRows2 = d.taskStages.map(s => `<tr><td>${esc(s.label)}</td><td class="num">${s.count}</td></tr>`).join('');
+  const peopleRows = d.people.map(p => `<tr><td>${esc(p.name)}</td><td class="num">${p.pendingTasks}</td><td class="num">${p.pendingBugs}</td><td class="num">${p.pendingFeatures}</td><td class="num ${p.overdue ? 'late' : ''}">${p.overdue}</td></tr>`).join('');
+  const e = d.everyone;
+  const everyoneRow = e ? `<tr class="total"><td><b>${esc(e.name)}</b></td><td class="num">${e.pendingTasks}</td><td class="num">${e.pendingBugs}</td><td class="num">${e.pendingFeatures}</td><td class="num ${e.overdue ? 'late' : ''}"><b>${e.overdue}</b></td></tr>` : '';
 
-  app.innerHTML = pageHead(`Welcome, ${me.name}`, `Today is ${fmtDate(d.today)}. Everything below is limited to your own work and the work of people reporting to you.`) + `
-    ${myWorkHtml(mine)}
+  // With nothing to attend to, the card is one quiet line with no red border; otherwise it lists the items.
+  const attentionCard = attention.length
+    ? `<section class="card attention-card bento-full"><div class="row between"><h2>Needs attention (${attention.length})</h2><a href="#/day">Go to my day →</a></div>${attentionList(attention, true, 6)}</section>`
+    : `<section class="card bento-full"><div class="row between"><h2>Needs attention (0)</h2><span class="muted">Nothing needs attention. Well done.</span><a href="#/day">Go to my day →</a></div></section>`;
+  app.innerHTML = pageHead(`Welcome, ${me.name}`, `Today is ${fmtDate(d.today)}. ${can('reports.team') || can('reports.compare') || can('reports.management') ? 'Everything below is limited to your own work and the work of people reporting to you.' : 'Everything below is about your own work.'}`) + `
+    <div class="bento">
+    ${attentionCard}
+    <section class="card bento-full go-to"><h2>Go to</h2>
+      <div class="row"><a href="#/tasks?show=mine">My open tasks</a> · <a href="#/projects">Projects</a> · <a href="#/work?show=bugs">Bugs</a> · <a href="#/day">Log today</a></div>
+    </section>
+    <div class="bento-full role-panels" data-role-panels></div>
     <section class="card">
-      <h2>Overall: ${overallPct}% achieved</h2>
+      <h2>Overall:&nbsp;<span data-count="${overallPct}">${overallPct}</span>% achieved</h2>
       <span class="bar"><i data-w="${overallPct}"></i></span>
       <p class="muted">${totalAchieved} achieved · ${totalPending} pending · ${d.overdue} overdue</p>
+      <details class="how-counted"><summary class="muted small">How is this counted?</summary>
+        <p class="muted small">Pending counts your open tasks, bugs and features. Needs attention also lists items due today, items that should have started, and reminders, so its count is different. Overdue items are listed under Needs attention.</p></details>
     </section>
-    <section class="card"><h2>Pending and achieved, by type</h2>
-      <div class="kpis">${d.achievement.map(r => kindTile(r.label, r)).join('')}</div>
+    <section class="card bento-3"><h2>Pending and achieved, by type</h2>
+      <div class="kpis">${items.map(r => kindTile(r.label, r)).join('')}</div>
+      <p class="muted small">Tasks, bugs and features add up to the Overall total above. Project stages are in the Project stages table.</p>
     </section>
-    ${collapsible('Which stage the work is in: project stages', `<div class="scroll"><table><thead><tr><th>Stage</th><th>Not started</th><th>In progress</th><th>Completed</th></tr></thead><tbody>${stageRows || '<tr><td colspan="4" class="muted">No projects assigned to you.</td></tr>'}</tbody></table></div>`, true)}
-    ${collapsible('Which stage the work is in: tasks', `<div class="scroll"><table><thead><tr><th>Status</th><th>Tasks</th></tr></thead><tbody>${taskRows2}</tbody></table></div>`, true)}
-    ${d.people.length ? collapsible(`People reporting to you (${d.people.length})`, `<div class="scroll"><table><thead><tr><th>Name</th><th>Pending tasks</th><th>Pending bugs</th><th>Pending features</th><th>Overdue</th></tr></thead><tbody>${peopleRows}</tbody></table></div>`, true) : ''}
-    <section class="card"><h2>Go to</h2>
-      <div class="row"><a href="#/tasks?show=mine">My open tasks</a> · <a href="#/projects">Projects</a> · <a href="#/work?show=bugs">Bugs</a> · <a href="#/day">Log today</a></div>
-    </section>`;
+    <div class="bento-wide">${collapsible('Project stages',`<div class="scroll"><table><thead><tr><th>Stage</th><th>Not started</th><th>In progress</th><th>Completed</th></tr></thead><tbody>${stageRows || '<tr><td colspan="4" class="muted">No projects assigned to you.</td></tr>'}</tbody></table></div>`, false, `${d.projectStages.length} stages`)}</div>
+    <div>${collapsible('Task status',`<div class="scroll"><table><thead><tr><th>Status</th><th>Tasks</th></tr></thead><tbody>${taskRows2}</tbody></table></div>`, false)}</div>
+    ${d.people.length ? `<div class="bento-full">${collapsible(`People reporting to you (${d.people.length})`, `<div class="scroll"><table class="table-wide"><thead><tr><th>Name</th><th class="num">Pending tasks</th><th class="num">Pending bugs</th><th class="num">Pending features</th><th class="num">Overdue</th></tr></thead><tbody>${peopleRows}${everyoneRow}</tbody></table></div><p class="muted">The total counts your own items too, so it can be higher than the rows added together when one item has several people.</p>`, true)}</div>` : ''}
+    </div>`;
+  countUp(app);
 
   $$('[data-w]').forEach(el => { el.style.width = `${el.dataset.w}%`; });
+  paintRolePanels();
 }
 
-// ---------- My day ----------
-async function viewToday() {
-  const day = await api('GET', `/api/day?date=${today()}`);
-  const att = day.attendance.find(a => a.userId === me.id);
-  const mine = day.logs.filter(l => l.userId === me.id);
-  const presented = day.presented.some(p => p.userId === me.id);
-  const myTasks = items.filter(i => i.type === 'task' && i.assignees.some(a => a.userId === me.id) && !['fixed', 'done'].includes(i.status));
-  const work = await api('GET', '/api/me/work');
+// Where a person lands when they open the app at its address. Chosen from what the role can do:
+// super admins (who see money) land on the dashboard; project managers and supervisors on Projects;
+// everyone else who logs work on My day.
+function startPage() {
+  if (can('cost.view')) return 'home';
+  if (can('projects.manage')) return 'projects';
+  if (can('log.work')) return 'day';
+  return 'home';
+}
 
-  app.innerHTML = pageHead('My day', 'Check in happens when you log in. Write what you did here, then present your day.') + `
-    <section class="card">
-      <h2>Today · ${fmtDate(today())}</h2>
-      <p>${att?.firstLogin
-        ? `Logged in at <b>${fmtTime(att.firstLogin)}</b> · ${att.minutes} min so far · ${badge(att.status)}`
-        : 'You are not logged in yet.'}</p>
-      <p>${presented
-        ? `${tag('Presented', 'ok')} Your day is locked. Ask a manager if something must change.`
-        : `<button id="present" class="ghost">Present my day</button> <span class="muted">Locks your log for today.</span>`}</p>
-    </section>
-    ${myWorkHtml(work)}
-    ${card('Log what you did', logForm())}
-    ${card(`My log today (${mine.length})`, logList(mine))}
-    ${card(`My open tasks (${myTasks.length})`, myTasks.length ? taskRows(myTasks) : empty('No open tasks are assigned to you.'))}`;
+// Dashboard panels for the role. Each one loads on its own, so one failed call never blanks the page.
+// Order: money first for super admins; for people with no project management, their own work before project health.
+async function paintRolePanels() {
+  const box = document.querySelector('[data-role-panels]');
+  if (!box) return;
+  const parts = [];
+  if (can('cost.view')) parts.push(moneyPanel);
+  if (!can('projects.manage')) parts.push(workPanel);
+  if (projects.length) parts.push(healthPanel);
+  if (can('projects.manage')) parts.push(workPanel);
+  const html = await Promise.all(parts.map(async part => {
+    try { return await part(); }
+    catch (err) { return `<section class="card"><p class="muted">${esc(err.message)}</p></section>`; }
+  }));
+  if (!box.isConnected) return; // the person has left the dashboard
+  box.innerHTML = html.join('');
+  $$('[data-w]', box).forEach(el => { el.style.width = `${el.dataset.w}%`; });
+}
 
-  bindCommon();
-  const p = $('#present');
-  if (p) p.onclick = async () => {
-    try { await api('POST', `/api/day/${today()}/presented`); toast('Day presented'); await refresh(); } catch (err) { toast(err.message); }
-  };
+// Super admin only: the money. Everyone else never sees a figure in money.
+async function moneyPanel() {
+  const c = await api('GET', '/api/admin/project-cost');
+  const bleeding = c.projects.filter(p => p.status === 'bleeding');
+  return `<section class="card">
+    <div class="row between"><h2>Money and hours</h2><span class="muted">Total ${costMoney(c.totalCost)}</span></div>
+    <p>${bleeding.length ? tag(`${bleeding.length} of ${c.projects.length} projects bleeding`, 'bad') : tag('No project is bleeding', 'ok')}</p>
+    ${bleeding.length ? `<ul class="plain">${bleeding.slice(0, 5).map(p => `<li>${esc(p.name)} <span class="muted">${p.actualHours} h spent of ${p.plannedHours} h planned</span></li>`).join('')}</ul>` : ''}
+    <p class="muted small">Only you see money. The full table is under <a href="#/users">Users</a>.</p>
+  </section>`;
+}
+
+// Everyone who can see a project sees its health bar: hours spent against hours planned. No money.
+// Bleeding projects are listed first.
+async function healthPanel() {
+  const rows = await Promise.all(projects.slice(0, 12).map(async p => ({ p, h: await api('GET', `/api/projects/${p.id}/hours`) })));
+  rows.sort((a, b) => (b.h.status === 'bleeding') - (a.h.status === 'bleeding'));
+  const bleedingCount = rows.filter(r => r.h.status === 'bleeding').length;
+  return `<section class="card">
+    <div class="row between"><h2>Project health</h2><span class="muted">${bleedingCount ? `${bleedingCount} bleeding` : 'All healthy'}</span></div>
+    <ul class="plain health-list">${rows.map(({ p, h }) => {
+      // With no planned hours there is no bar to measure against: say so, rather than showing an empty bar.
+      if (!h.plannedHours) return `<li>
+        <div class="row between"><a href="#/project/${p.id}">${esc(p.name)}</a>${h.status === 'bleeding' ? tag('Bleeding', 'bad') : tag('No hours planned', '')}</div>
+        <small class="muted">${h.actualHours} h spent${h.status === 'bleeding' ? ' with nothing planned against it' : ' so far'}.</small></li>`;
+      return `<li>
+        <div class="row between"><a href="#/project/${p.id}">${esc(p.name)}</a>
+          ${h.status === 'bleeding' ? tag('Bleeding', 'bad') : tag('Healthy', 'ok')}</div>
+        <span class="bar small"><i data-w="${Math.min(100, h.percent)}"></i></span>
+        <small class="muted">${h.actualHours} h spent of ${h.plannedHours} h planned</small></li>`;
+    }).join('')}</ul>
+    ${projects.length > 12 ? `<p class="muted small">Showing 12 of ${projects.length} projects. <a href="#/projects">See all projects</a></p>` : ''}
+  </section>`;
+}
+
+// The open work assigned to the person, most recent first, with a link to each item.
+async function workPanel() {
+  const mineOpen = items.filter(i => i.assignees.some(a => a.userId === me.id) && !isResolved(i));
+  return `<section class="card">
+    <div class="row between"><h2>My open work (${mineOpen.length})</h2><a href="#/tasks?show=mine">See all my tasks →</a></div>
+    ${mineOpen.length ? `<ul class="plain">${mineOpen.slice(0, 6).map(i => `<li><a href="#/item/${i.id}">${esc(i.type)}: ${esc(i.title)}</a>
+      <span class="muted small">${esc(STATUS[i.status] || i.status)}</span></li>`).join('')}</ul>` : empty('Nothing assigned to you is open right now.')}
+  </section>`;
+}
+
+// Numbers count up to their value when the page opens. Skipped for people who ask for reduced motion.
+function countUp(root) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  root.querySelectorAll('[data-count]').forEach(el => {
+    const end = Number(el.dataset.count) || 0, start = performance.now();
+    el.textContent = '0';
+    const step = now => {
+      const k = Math.min(1, (now - start) / 600);
+      el.textContent = String(Math.round(end * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
 }
 
 function badge(s) {
@@ -675,16 +902,31 @@ function bindCommon(root = app) {
   if (logF) {
     logF.onsubmit = async e => {
       e.preventDefault();
+      const text = logF.elements.text, hours = logF.elements.hours, link = logF.elements.itemId;
+      [text, hours, link].forEach(c => setFieldError(c, ''));
+      const body = Object.fromEntries([...new FormData(logF)].filter(([, v]) => String(v).trim() !== ''));
+      body.text = String(body.text ?? '').trim();
+      if (!body.text) { setFieldError(text, 'Describe what you did. This field cannot be empty.'); text.focus(); return; }
+      if (body.hours !== undefined && (!Number.isFinite(Number(body.hours)) || Number(body.hours) < 0 || Number(body.hours) > 24)) {
+        setFieldError(hours, 'Enter hours from 0 to 24, such as 0.5, 1 or 8.'); hours.focus(); return;
+      }
+      if (body.kind === 'work' && !body.itemId) {
+        setFieldError(link, 'Choose the item this work is for.'); link.focus(); return;
+      }
       try {
-        await api('POST', '/api/logs', Object.fromEntries(new FormData(logF)));
+        await api('POST', '/api/logs', body);
         toast('Logged');
         await refresh();
       } catch (err) { toast(err.message); }
     };
+    // The kind selector and the Linked to field: the choice of Work makes the link required, as the hint says.
+    logF.elements.itemId?.addEventListener('change', () => setFieldError(logF.elements.itemId, ''));
+    logF.elements.hours?.addEventListener('input', () => setFieldError(logF.elements.hours, ''));
+    logF.elements.text?.addEventListener('input', () => setFieldError(logF.elements.text, ''));
   }
   $$('[data-del-log]', root).forEach(b => {
     b.onclick = async () => {
-      if (!confirm('Delete this log entry?')) return;
+      if (!(await askConfirm(`Delete this log entry${b.dataset.logText ? `: "${b.dataset.logText}"` : ''}? It cannot be undone.`, 'Delete'))) return;
       try { await api('DELETE', `/api/logs/${b.dataset.delLog}`); await refresh(); } catch (err) { toast(err.message); }
     };
   });
@@ -698,63 +940,34 @@ function dayPicker(date, page) {
 }
 
 // ---------- Tasks: assign to one or several people, see who has what ----------
+// Tasks: the same filters as the sheet (client, project, person, stage, dates, words), with the tabs on top of them.
+// The filters live in the address, so a filtered list can be bookmarked or sent on.
 async function viewTasks(_, params) {
-  const filter = params.get('show') || 'open';
-  const all = items.filter(i => i.type === 'task');
+  const labels = { open: 'Open', mine: 'Assigned to me', assigned: 'I assigned', overdue: 'Overdue', aside: 'Kept aside', done: 'Done' };
+  const show = Object.hasOwn(labels, params.get('show')) ? params.get('show') : 'open';
+  const f = { client: '', project: '', person: '', type: '', stage: '', when: '', by: 'planned', from: '', to: '', q: '', ...Object.fromEntries(params) };
+  const matching = items.filter(i => ['task', 'subtask'].includes(i.type) && sheetMatch(i, f));
   const view = {
-    open: all.filter(i => !['fixed', 'done'].includes(i.status)),
-    mine: all.filter(i => i.assignees.some(a => a.userId === me.id) && !['fixed', 'done'].includes(i.status)),
-    assigned: all.filter(i => i.assignees.some(a => a.assignedBy === me.id)),
-    overdue: all.filter(i => i.dueDate && i.dueDate < today() && !['fixed', 'done'].includes(i.status)),
-    done: all.filter(i => ['fixed', 'done'].includes(i.status)),
+    open: matching.filter(i => !isResolved(i)),
+    mine: matching.filter(i => i.assignees.some(a => a.userId === me.id) && !isResolved(i)),
+    assigned: matching.filter(i => i.assignees.some(a => a.assignedBy === me.id)),
+    aside: matching.filter(i => i.onHoldSince),
+    overdue: matching.filter(i => isLate(i)),
+    done: matching.filter(i => isResolved(i)),
   };
-  const labels = { open: 'Open', mine: 'Assigned to me', assigned: 'I assigned', overdue: 'Overdue', done: 'Done' };
+  const inTab = list => list.filter(i => stageMatch(i, f, false));
+  const rows = inTab(view[show]).sort((a, b) => isLate(b) - isLate(a) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.title.localeCompare(b.title));
   sprintsCache = (await api('GET', '/api/sprints')).sprints;
 
+  const address = change => filterAddress('tasks', { ...f, show, ...change });
   app.innerHTML = pageHead('Tasks', 'Everyone can see who has each task, when it was assigned, and by whom. A task can have several people.') + `
-    <div class="tabs">${Object.entries(labels).map(([k, l]) => `<a href="#/tasks?show=${k}" class="${k === filter ? 'on' : ''}">${l} (${view[k].length})</a>`).join('')}</div>
-    ${can('work.edit') || can('tasks.assign') || can('work.edit') ? newTaskCard() : ''}
-    ${card(labels[filter], taskRows(view[filter]))}`;
+    ${sheetFilterForm(f, [['task', 'Tasks'], ['subtask', 'Subtasks']], address({ client: '', project: '', person: '', type: '', stage: '', when: '', from: '', to: '', q: '' }), { types: 'Tasks and subtasks', stage: 'Any stage' })}
+    <div class="tabs">${Object.entries(labels).map(([k, l]) => `<a href="${esc(address({ show: k }))}" class="${k === show ? 'on' : ''}">${l} (${inTab(view[k]).length})</a>`).join('')}</div>
+    <div class="actions page-actions">${newButton('task', 'New task')}</div>
+    ${card(`${labels[show]} (${rows.length})`, rows.length ? workTable(rows) : empty('No tasks match these filters.'))}`;
 
   bindCommon();
-  bindNewTask();
-}
-
-function newTaskCard() {
-  if (!can('work.edit')) return '';
-  return collapsible('New task',
-    `<form class="stack" data-new-task>
-      <div class="grid2">
-        ${field('Title', '<input name="title" required maxlength="200" placeholder="What needs doing?">')}
-        ${field('Project', `<select name="projectId">${opts(projects.map(p => [p.id, p.name]), '', '— none —')}</select>`)}
-      </div>
-      ${field('Assign to (choose one or more)', assigneeDropdown([me.id]), 'Each person you pick is notified on the timeline as assigned by you.')}
-      <div class="grid3">
-        ${field('Start date', '<input type="date" name="startDate">')}
-        ${field('Due date', '<input type="date" name="dueDate">')}
-        ${field('Effort (story points)', '<input type="number" name="storyPoints" min="0" max="100" placeholder="e.g. 3">')}
-      </div>
-      ${field('Details and follow-up', '<textarea name="description" rows="2" maxlength="5000" data-voice placeholder="What must be done and what to check"></textarea>')}
-      <div class="actions"><button>Create task</button></div>
-    </form>`, false);
-}
-
-function bindNewTask() {
-  const f = $('[data-new-task]');
-  if (!f) return;
-  f.onsubmit = async e => {
-    e.preventDefault();
-    const d = Object.fromEntries(new FormData(f));
-    try {
-      await api('POST', '/api/items', {
-        type: 'task', title: d.title, description: d.description, projectId: d.projectId || null,
-        assigneeIds: checked(f, 'assignees'), startDate: d.startDate || null, dueDate: d.dueDate || null,
-        storyPoints: d.storyPoints ? Number(d.storyPoints) : null,
-      });
-      toast('Task created and assigned');
-      await refresh();
-    } catch (err) { toast(err.message); }
-  };
+  bindSheet(address);
 }
 
 // ---------- One item: feature, bug or task, with its timeline ----------
@@ -762,90 +975,71 @@ async function viewItem(id) {
   const r = await api('GET', `/api/items/${id}`);
   const item = r.item;
   const parent = item.parentId ? itemById(item.parentId) : null;
-  const backLink = item.type === 'task' ? '#/tasks' : item.type === 'bug' ? '#/work?show=bugs' : '#/work?show=features';
+  const backLink = ['task', 'subtask'].includes(item.type) ? '#/tasks' : item.type === 'bug' ? '#/work?show=bugs' : '#/work?show=features';
   const logs = (await api('GET', `/api/logs?itemId=${id}`)).logs;
   const releases = (await api('GET', `/api/items/${id}/releases`)).rows;
-  const timer = await api('GET', `/api/items/${id}/timer`);
+  const [timer, files, past, tests] = await Promise.all([api('GET', `/api/items/${id}/timer`),
+    api('GET', `/api/items/${id}/attachments`), api('GET', `/api/items/${id}/history`), api('GET', `/api/items/${id}/test-cases`)]);
+  const base = item.buildsOnId ? itemById(item.buildsOnId) : null;
+  const running = timer.people.filter(p => p.running).length;
 
   app.innerHTML = `
     <p><a href="${backLink}">← Back</a></p>
     <header class="page-head">
-      <h1>${tag(item.type)} ${esc(item.title)}</h1>
-      <p class="muted">${esc(projectName(item.projectId))} · Status ${tag(STATUS[item.status] || item.status, ['fixed', 'done'].includes(item.status) ? 'ok' : '')}
-        ${item.severity ? ` · Severity ${tag(item.severity, `sev-${item.severity}`)}` : ''}
-        ${item.priority ? ` · Priority ${tag(item.priority)}` : ''}
-        ${item.storyPoints ? ` · ${item.storyPoints} points` : ''}</p>
+      <h1>${esc(item.title)}</h1>
+      <div class="meta">${itemTags(item)} ${item.isAdditional ? tag('Additional feature', 'warn') : ''}
+        ${item.severity ? tag(item.severity, `sev-${item.severity}`) : ''}${item.priority ? tag(`${item.priority} priority`) : ''}
+        <small class="muted">${item.projectId ? `<a href="#/project/${item.projectId}">${esc(projectName(item.projectId))}</a>` : 'No project'} · ${dateRange(item)}${item.storyPoints ? ` · ${item.storyPoints} points` : ''}</small>
+        ${historyButton(item.id, item.title)}</div>
     </header>
-    ${card('Who is on this', assigneePanel(item))}
-    ${collapsible('Details', `<div class="prose">${esc(item.description) || (BRIEF.some(([key]) => item[key]) ? '' : '<span class="muted">No details yet.</span>')}</div>
+    ${item.onHoldSince ? `<div class="notice"><span class="grow"><b>Kept aside since ${fmtDT(item.onHoldSince)}</b><br>${esc(item.holdReason)}</span>
+      ${can('work.edit') ? `<button type="button" data-act="resume" data-id="${item.id}">Take it up again</button>` : ''}</div>` : ''}
+    <section class="card item-now">
+      <dl class="times">
+        <div><dt>Estimate</dt><dd>${fmtEstimate(timer.estimateMinutes)}</dd></div>
+        <div><dt>Time spent</dt><dd>${clock(timer.totalSeconds, running)}</dd></div>
+        <div class="big"><dt>Time left</dt><dd>${timer.estimateMinutes ? clock(timer.remainingSeconds, running, true) : '<span class="muted">No estimate</span>'}</dd></div>
+      </dl>
+      <div class="work-actions">${nextButtons(item)}${can('work.edit') && !isResolved(item) && !item.onHoldSince ? iconButton('aside', 'Keep this aside', `data-act="hold" data-id="${item.id}"`) : ''}</div>
+      ${timer.people.length ? `<ul class="who-time">${timer.people.map(p => `<li><span class="person">${esc(p.name)}</span> ${clock(p.seconds, p.running ? 1 : 0)} ${p.running ? tag('working now', 'ok') : ''}</li>`).join('')}</ul>` : ''}
+    </section>
+    <section class="card"><h2>Where it is</h2>${stageStepper(past, item)}</section>
+    ${testCasesCard(item, tests)}
+    ${item.status === 'fixed' && can('work.edit') ? acceptanceCard(item) : ''}
+    <section class="card"><h2>Details</h2><div class="prose">${esc(item.description) || (BRIEF.some(([key]) => item[key]) ? '' : '<span class="muted">No details yet.</span>')}</div>
       ${briefView(item)}
-      ${parent ? `<p>Belongs to feature: <a href="#/item/${parent.id}">${esc(parent.title)}</a></p>` : ''}
-      <p class="muted">Start ${fmtDate(item.startDate)} · Due ${fmtDate(item.dueDate)} · Created ${fmtDT(item.createdAt)}${item.fixedAt ? ` · Finished ${fmtDT(item.fixedAt)}` : ''}</p>
-      ${can('work.edit') ? editItemForm(item) : ''}`, false)}
-    ${card('Timeline: each step, when it happened, and how long it took', timelineTable(r.timeline) + stepForm(item), '')}
-    ${card('Time spent: each developer on this work', timerPanel(timer), '')}
-    ${card('Production release', releasePanel(item, releases))}
-    ${can('work.edit') && item.projectId ? card('AI drafts: business case and test cases', aiPanel(), '') : ''}
+      ${parent ? `<p>Belongs to: <a href="#/item/${parent.id}">${esc(parent.title)}</a></p>` : ''}
+      ${base ? `<p>Builds on: <a href="#/item/${base.id}">${esc(base.title)}</a></p>` : ''}
+      <p class="muted">Created ${fmtDT(item.createdAt)}${item.fixedAt ? ` · Finished ${fmtDT(item.fixedAt)}` : ''}</p>
+      ${can('work.edit') ? editItemForm(item) : ''}</section>
+    ${card(`Files (${files.files.length})`, filesPanel(files.files))}
+    ${card('Who is on this', assigneePanel(item))}
+    ${item.type === 'feature' && r.bugs.length ? card(`Bugs and work under this feature (${r.bugs.length})`, workTable(r.bugs, { project: false })) : ''}
     ${item.type === 'task' ? card('Follow-ups', followUpList(r.followUps) + followUpForm(), '') : ''}
-    ${item.type === 'feature' && r.bugs.length ? card(`Bugs in this feature (${r.bugs.length})`, bugRows(r.bugs)) : ''}
-    ${card('Daily work on this', logList(logs, false))}`;
+    ${collapsible('Every step and how long it took', timelineTable(r.timeline) + stepForm(item), false)}
+    ${collapsible('Production release', releasePanel(item, releases), ['fixed', 'done'].includes(item.status))}
+    ${can('work.edit') && item.projectId ? collapsible('AI drafts: business case and test cases', aiPanel(), false) : ''}
+    ${collapsible(`Daily notes on this (${logs.length})`, logList(logs, false), false)}`;
 
   bindCommon();
   bindItemForms(item);
   bindReleases(item, releases);
-  bindTimer(item);
+  bindFiles(item.id);
   if (can('work.edit') && item.projectId) bindAi(item);
-}
-
-// Timer: each assigned developer starts a timer when they take the work and stops it when they are done.
-// Finishing or accepting the work stops every timer on it. Totals are per developer.
-function timerPanel(t) {
-  const controls = t.canStart
-    ? (t.myRunningSince
-        ? `<p>Your timer is running since ${fmtDT(t.myRunningSince)}.</p><div class="actions"><button type="button" data-timer-stop>Stop my timer</button></div>`
-        : '<div class="actions"><button type="button" data-timer-start>Start my timer</button></div>')
-    : '';
-  const rows = t.people.length
-    ? `<div class="scroll"><table><thead><tr><th>Developer</th><th>Time spent</th><th>Sessions</th><th>Timer</th></tr></thead><tbody>
-        ${t.people.map(p => `<tr><td>${esc(p.name)}</td><td>${fmtMinutes(Math.round(p.seconds / 60))}</td><td>${p.sessions}</td>
-          <td>${p.running ? tag('running', 'ok') : tag('stopped')}</td></tr>`).join('')}
-        <tr><th>Total</th><th>${fmtMinutes(Math.round(t.totalSeconds / 60))}</th><th></th><th></th></tr></tbody></table></div>`
-    : empty('No one has started a timer on this work yet.');
-  return `${controls}${rows}`;
-}
-
-function bindTimer(item) {
-  const id = item.id;
-  const start = $('[data-timer-start]');
-  if (start) start.onclick = async () => {
-    try {
-      await api('POST', `/api/items/${id}/timer/start`);
-      toast('Timer started');
-      await refresh();
-    } catch (err) { toast(err.message); }
-  };
-  const stop = $('[data-timer-stop]');
-  if (stop) stop.onclick = async () => {
-    try {
-      await api('POST', `/api/items/${id}/timer/stop`);
-      toast('Timer stopped');
-      await refresh();
-    } catch (err) { toast(err.message); }
-  };
+  bindTestCases(item, tests);
 }
 
 // ---------- AI drafts: a business case and test cases, written by the local model and kept only when accepted ----------
 function aiPanel() {
-  return `<p class="muted">The local AI model drafts from this item and the items around it. Nothing is saved until you accept it, so check every draft first.</p>
+  return `<p class="muted">The local AI model drafts a business case from this item and the items around it. Nothing is saved until you accept it, so check the draft first.</p>
     <div class="actions"><button type="button" class="ghost" data-ai-bc>Draft business case</button>
-      <button type="button" class="ghost" data-ai-tc>Draft test cases</button></div>
+</div>
     <div data-ai-out></div>`;
 }
 
 function bindAi(item) {
   const out = $('[data-ai-out]');
   const bc = $('[data-ai-bc]');
-  const tc = $('[data-ai-tc]');
   const busy = (button, text) => { button.disabled = true; out.innerHTML = `<p class="muted">${esc(text)}</p>`; };
 
   bc.onclick = async () => {
@@ -860,30 +1054,115 @@ function bindAi(item) {
     bc.disabled = false;
   };
 
-  tc.onclick = async () => {
-    busy(tc, 'Drafting test cases. The first run can take a minute while the model loads.');
+}
+
+// ---------- Test cases on one item, and the client's acceptance ----------
+const TEST_LABEL = { 'not-run': 'Not run', pass: 'Passed', fail: 'Failed', blocked: 'Blocked' };
+const TEST_TAG = { 'not-run': '', pass: 'ok', fail: 'bad', blocked: 'warn' };
+
+function testCasesCard(item, data) {
+  const s = data.summary;
+  const edit = can('work.edit');
+  const rows = data.tests.map(t => `<li class="test-case">
+      <div class="grow"><b>${esc(t.title)}</b> ${tag(TEST_LABEL[t.status], TEST_TAG[t.status])}
+        ${t.steps ? `<div class="prose">${esc(t.steps)}</div>` : ''}
+        ${t.expected ? `<div class="muted">Expected: ${esc(t.expected)}</div>` : ''}
+        <small class="muted">Added by ${esc(t.addedBy)}${t.tester ? ` · last run by ${esc(t.tester)}${t.testedAt ? `, ${fmtDT(t.testedAt)}` : ''}` : ''}</small></div>
+      <div class="work-actions">
+        <button type="button" class="small ok" data-result="${t.id}" data-status="pass">Pass</button>
+        <button type="button" class="small bad" data-result="${t.id}" data-status="fail">Fail</button>
+        <button type="button" class="small ghost" data-result="${t.id}" data-status="blocked">Blocked</button>
+        ${edit ? `<button type="button" class="small ghost" data-test-edit="${t.id}">Edit</button><button type="button" class="small ghost" data-test-del="${t.id}">Remove</button>` : ''}
+      </div></li>`).join('');
+  return `<section class="card" id="test-cases"><div class="row between"><h2>Test cases (${s.total})</h2>
+      <small class="muted">${s.passed} passed · ${s.failed} failed · ${s.blocked} blocked · ${s.notRun} not run</small></div>
+    <p class="muted">The developer adds these, or drafts them with AI and edits them before saving. Testers add the ones they think of and run each one.
+      Every test case must pass before this is certified for production.</p>
+    ${edit && item.projectId ? `<div class="actions page-actions"><button type="button" class="ghost small" data-tc-ai>Draft with AI</button>
+      <button type="button" class="small" data-tc-add>Add test case</button></div>` : ''}
+    ${data.tests.length ? `<ul class="plain test-list">${rows}</ul>` : empty('No test cases yet.')}
+  </section>`;
+}
+
+// The fields of one test case, filled in when there is a value to edit.
+const testFields = (t = {}) => `${field('Title', `<input name="title" required maxlength="200" value="${esc(t.title || '')}">`)}
+  ${field('Steps, one per line', `<textarea name="steps" rows="4" maxlength="5000">${esc(t.steps || '')}</textarea>`)}
+  ${field('Expected result', `<input name="expected" maxlength="5000" value="${esc(t.expected || '')}">`)}`;
+
+function acceptanceCard(item) {
+  return `<section class="card" id="acceptance"><h2>Client acceptance</h2>
+    <p class="muted">Record who at the client accepted this, and how. Then move it to “Accepted by the client”.</p>
+    <form class="sheet-filter" id="accept-form">
+      ${field('Accepted by', `<input name="by" required maxlength="200" placeholder="Name at the client">`)}
+      ${field('How', `<input name="how" required maxlength="200" placeholder="for example: in writing, by email, in the meeting of 3 Dec">`)}
+      ${field('Note', `<input name="note" maxlength="5000" placeholder="optional">`)}
+      <div class="actions"><button>Record acceptance</button></div></form>
+  </section>`;
+}
+
+function bindTestCases(item, data) {
+  const ask = (title, fields, onSave) => openModal(title, fields, 'Save', async (_, form) => onSave(Object.fromEntries(new FormData(form))));
+  const addTest = (body) => api('POST', `/api/projects/${item.projectId}/tests`, { ...body, itemId: item.id });
+
+  $$('[data-result]').forEach(b => {
+    b.onclick = () => {
+      const status = b.dataset.status;
+      const save = note => api('POST', `/api/tests/${b.dataset.result}/result`, { status, note }).then(() => { toast(`Recorded: ${TEST_LABEL[status]}`); return refresh(); });
+      if (status === 'pass') return save('').catch(err => toast(err.message));
+      openModal(`Mark ${TEST_LABEL[status].toLowerCase()}`, `${field('What went wrong?', '<textarea name="note" rows="3" maxlength="5000" required></textarea>', 'The developer reads this when the item comes back.')}`,
+        'Save', async (_, form) => save(new FormData(form).get('note')));
+    };
+  });
+  const addBtn = $('[data-tc-add]');
+  if (addBtn) addBtn.onclick = () => ask('Add a test case', testFields(), d => addTest({ title: d.title, steps: d.steps, expected: d.expected }).then(() => { toast('Test case added'); return refresh(); }));
+  $$('[data-test-edit]').forEach(b => {
+    b.onclick = () => {
+      const t = data.tests.find(x => x.id === b.dataset.testEdit);
+      ask('Edit test case', testFields(t), d => api('PATCH', `/api/tests/${t.id}`, d).then(() => { toast('Saved. It has to be run again.'); return refresh(); }));
+    };
+  });
+  $$('[data-test-del]').forEach(b => {
+    b.onclick = async () => {
+      if (!(await askConfirm('Remove this test case?'))) return;
+      try { await api('DELETE', `/api/tests/${b.dataset.testDel}`); toast('Test case removed'); await refresh(); } catch (err) { toast(err.message); }
+    };
+  });
+
+  const ai = $('[data-tc-ai]');
+  if (ai) ai.onclick = async () => {
+    ai.disabled = true;
+    toast('Drafting test cases. The first run can take a minute while the model loads.');
     try {
       const { cases } = await api('POST', `/api/ai/items/${item.id}/test-cases`);
-      out.innerHTML = `<form class="stack" data-ai-tc-form>
-        <p class="muted">Tick the cases to keep. Each one is saved as a test case on this project, linked to this item.</p>
-        ${cases.map((c, n) => `<label class="check"><input type="checkbox" name="pick" value="${n}" checked>
-          <span><b>${esc(c.title)}</b><br><span class="muted">${esc(c.steps.join(' → '))}</span><br><span class="muted">Expected: ${esc(c.expected)}</span></span></label>`).join('')}
-        <div class="actions"><button>Save the ticked cases</button></div></form>`;
-      const form = $('[data-ai-tc-form]');
-      form.onsubmit = async e => {
-        e.preventDefault();
-        const picked = [...form.querySelectorAll('input[name=pick]:checked')].map(i => cases[Number(i.value)]);
-        if (!picked.length) return toast('Tick at least one case.');
-        try {
-          for (const c of picked) {
-            await api('POST', `/api/projects/${item.projectId}/tests`, { title: c.title, steps: c.steps.join('\n'), expected: c.expected, itemId: item.id });
-          }
-          toast(`Saved ${picked.length} test case${picked.length === 1 ? '' : 's'}`);
-          await refresh();
-        } catch (err) { toast(err.message); }
-      };
-    } catch (err) { out.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
-    tc.disabled = false;
+      // Each draft can be changed before it is saved. Only the ticked drafts are kept.
+      openModal('Drafts from AI: change what you need, then save the ones to keep', `
+        <div class="ai-drafts">${cases.map((c, n) => `<fieldset class="draft">
+          <label class="check"><input type="checkbox" name="keep${n}" checked> Keep this one</label>
+          ${field('Title', `<input name="t${n}" maxlength="200" value="${esc(c.title)}">`)}
+          ${field('Steps, one per line', `<textarea name="s${n}" rows="3" maxlength="5000">${esc((c.steps || []).join('\n'))}</textarea>`)}
+          ${field('Expected result', `<input name="e${n}" maxlength="5000" value="${esc(c.expected || '')}">`)}
+        </fieldset>`).join('')}</div>`, 'Save the ones kept', async (_, form) => {
+        const f = new FormData(form);
+        const kept = cases.map((c, n) => n).filter(n => f.get(`keep${n}`) === 'on');
+        if (!kept.length) throw new Error('Keep at least one draft.');
+        for (const n of kept) {
+          await addTest({ title: f.get(`t${n}`), steps: f.get(`s${n}`), expected: f.get(`e${n}`) });
+        }
+        toast(`Saved ${kept.length} test case${kept.length === 1 ? '' : 's'}`);
+        await refresh();
+      });
+    } catch (err) { toast(err.message); }
+    ai.disabled = false;
+  };
+
+  const accept = $('#accept-form');
+  if (accept) accept.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await api('POST', `/api/items/${item.id}/accept`, Object.fromEntries(new FormData(accept)));
+      toast('Acceptance recorded. Move it to “Accepted by the client” when you are ready.');
+      await refresh();
+    } catch (err) { toast(err.message); }
   };
 }
 
@@ -997,9 +1276,17 @@ activityCard.className = 'activity-card';
 activityCard.hidden = true;
 document.body.appendChild(activityCard);
 
+// Closes whenever the pointer leaves an item link, and also when the link disappears under it (a re-render or a
+// navigation removes the element, so no mouseout fires), on scroll, on any click and on Escape.
+const hideActivity = () => { activityCard.hidden = true; };
+window.addEventListener('hashchange', hideActivity);
+window.addEventListener('scroll', hideActivity, { passive: true });
+document.addEventListener('click', hideActivity, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideActivity(); });
+
 document.addEventListener('mouseover', async e => {
   const link = e.target.closest?.('a[href^="#/item/"]');
-  if (!link) return;
+  if (!link) { hideActivity(); return; }
   const id = link.getAttribute('href').split('/').pop();
   const box = link.getBoundingClientRect();
   activityCard.style.top = `${box.bottom + window.scrollY + 6}px`;
@@ -1026,11 +1313,27 @@ function assigneeDropdown(selectedIds) {
   const picked = people.filter(p => selectedIds.includes(p.id)).map(p => p.name);
   return `<details class="multi-select">
     <summary>${picked.length ? esc(picked.join(', ')) : 'Select people'}</summary>
-    <div class="multi-menu">${people.map(p => `<label class="check"><input type="checkbox" name="assignees" value="${p.id}" ${selectedIds.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>
+    <div class="multi-menu">${people.map(p => `<label class="check"><input type="checkbox" name="assignees" value="${p.id}" aria-label="${esc(p.name)}" ${selectedIds.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>
   </details>`;
 }
 
 // Keeps the dropdown summary in step with the boxes ticked inside it.
+// A stage tile opens its stage: the Stages section is opened, and the stage is brought into view.
+document.addEventListener('click', e => {
+  const tile = e.target.closest?.('[data-open-stage]');
+  if (!tile) return;
+  const id = tile.dataset.openStage;
+  const target = document.querySelector(`[data-stage="${id}"], [data-stage-bugs="${id}"]`);
+  if (!target) return;
+  // The stage sits in the "Stages & documents" tab; switch to that tab if the target is in a hidden panel.
+  const panel = target.closest('[data-panel]');
+  if (panel?.hidden) openTab(panel.dataset.panel);
+  for (let d = target.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+  $$('.lc-step.selected').forEach(b => b.classList.remove('selected'));
+  tile.classList.add('selected');
+  target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+});
+
 document.addEventListener('change', e => {
   const box = e.target.closest?.('.multi-select');
   if (!box) return;
@@ -1081,10 +1384,12 @@ function editItemForm(item) {
       ${field('Details', `<textarea name="description" rows="3" maxlength="5000" data-voice>${esc(item.description)}</textarea>`)}
       ${briefFields(item.type, item)}
       <div class="grid3">
-        ${field('Stage', `<span>${tag(lifecycleLabel(item.status))}</span>`, 'Change the stage with the Move section below, so its checklist is answered.')}
-        ${field('Start date', `<input type="date" name="startDate" value="${esc(item.startDate || '')}">`)}
-        ${field('Due date', `<input type="date" name="dueDate" value="${esc(item.dueDate || '')}">`)}
+        ${field('Stage', `<span>${tag(lifecycleLabel(item.status))}</span>`, 'Use the buttons at the top of the page to move it, so its checklist is answered.')}
+        ${field('From date', `<input type="date" name="startDate" value="${esc(item.startDate || '')}" ${['task', 'subtask'].includes(item.type) ? 'required' : ''}>`)}
+        ${field('To date', `<input type="date" name="dueDate" value="${esc(item.dueDate || '')}" ${['task', 'subtask'].includes(item.type) ? 'required' : ''}>`)}
       </div>
+      <div class="grid2">${estimateField(item.estimateMinutes, false, item.type)}
+        ${field('Why are the dates or the time changing?', '<input name="changeReason" maxlength="2000">', 'Kept in the history with the old and new values.')}</div>
       <div class="grid3">
         ${item.type === 'bug' ? field('Severity', `<select name="severity">${opts(SEVERITY.map(s => [s, s]), item.severity)}</select>`) : ''}
         ${item.type !== 'task' ? field('Priority', `<select name="priority">${opts(PRIORITY.map(p => [p, p]), item.priority, 'Not set')}</select>`) : ''}
@@ -1133,7 +1438,8 @@ function bindItemForms(item) {
     try {
       await api('PATCH', `/api/items/${id}`, {
         title: d.title, description: d.description, status: d.status,
-        startDate: d.startDate || null, dueDate: d.dueDate || null,
+        startDate: d.startDate, dueDate: d.dueDate, changeReason: d.changeReason || null,
+        ...(canSetEstimate(item.type) ? { estimateMinutes: readEstimate(d) } : {}),
         severity: d.severity || null,
         ...(item.type !== 'task' ? { ...briefValues(d, item.type), priority: d.priority ?? '' } : {}),
         storyPoints: d.storyPoints === '' ? null : Number(d.storyPoints),
@@ -1167,24 +1473,24 @@ function bindItemForms(item) {
 // ---------- Product list ----------
 async function viewProducts() {
   const list = (await api('GET', '/api/products')).products;
-  app.innerHTML = pageHead('Product list', 'The products the company builds or sells. Each project delivers one product for one client.') + `
-    ${can('projects.manage') ? collapsible('Add a product', `<form class="stack" data-new-product>
+  app.innerHTML = pageHead('API integrations', 'The API integrations and suppliers the company works with. Each project uses one of them for one client.') + `
+    ${can('projects.manage') ? collapsible('Add an API integration', `<form class="stack" data-new-product>
       <div class="grid2">
         ${field('Product name', '<input name="name" required maxlength="160" placeholder="e.g. Billing Suite">')}
         ${field('What it does', '<input name="description" maxlength="5000" data-voice>')}
       </div>
       <div class="actions"><button>Add product</button></div></form>`, true) : ''}
-    ${card(`Products (${list.length})`, list.length ? `<div class="scroll"><table><thead><tr><th>Product</th><th>Clients using it</th><th class="num">Projects</th><th></th></tr></thead><tbody>
+    ${card(`API integrations (${list.length})`, list.length ? `<div class="scroll"><table><thead><tr><th>API integration</th><th>Clients using it</th><th class="num">Projects</th><th></th></tr></thead><tbody>
       ${list.map(p => `<tr><td><b>${esc(p.name)}</b><div class="muted">${esc(p.description || '')}</div></td>
         <td>${p.clients.length ? p.clients.map(c => `<a class="person" href="#/client/${c.id}">${esc(c.name)}</a>`).join(' ') : '<span class="muted">No client yet</span>'}</td>
         <td class="num">${p.projects}</td>
-        <td>${can('projects.manage') ? `<button class="ghost" data-edit-product="${p.id}">Edit</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : empty('No products yet. Add the first one.'))}
+        <td>${can('projects.manage') ? `<button class="ghost" data-edit-product="${p.id}">Edit</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : empty('No API integrations yet. Add the first one.'))}
     ${list.map(p => p.projectList.length ? collapsible(`${p.name}: ${p.projectList.length} project${p.projectList.length === 1 ? '' : 's'}`,
       `<ul class="plain">${p.projectList.map(x => `<li><a href="#/project/${x.id}"><b>${esc(x.name)}</b></a>
         ${x.deadline ? `<span class="muted">· deadline ${fmtDate(x.deadline)}</span>` : ''}
         <span class="muted">· client${x.clients.length === 1 ? '' : 's'}: ${x.clients.length ? x.clients.map(c => esc(c.name)).join(', ') : 'none yet'}</span></li>`).join('')}</ul>`, false) : '').join('')}`;
   bindVoice(app);
-  onSubmit('[data-new-product]', async d => { await api('POST', '/api/products', { name: d.name, description: d.description || '' }); }, 'Product added');
+  onSubmit('[data-new-product]', async d => { await api('POST', '/api/products', { name: d.name, description: d.description || '' }); }, 'API integration added');
   $$('[data-edit-product]').forEach(b => b.onclick = () => {
     const p = list.find(x => x.id === b.dataset.editProduct);
     if (p) productModal(p);
@@ -1221,7 +1527,7 @@ async function viewChecklists() {
       </div>
       ${field('Hint for the person answering (optional)', '<input name="hint" maxlength="500">')}
       <div class="actions"><button>Add question</button></div></form>`, false) : ''}
-    ${collapsible('Question master', masterRows, true)}
+    ${collapsible('Question master', masterRows, false)}
     ${card('Project checklist', `<form class="row" data-pick-project><label class="lbl">Project</label>
         <select name="project">${projects.map(p => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></form>
       <div id="project-answers">${projectId ? '' : empty('No project yet.')}</div>`)}
@@ -1308,6 +1614,10 @@ function questionModal(q, areas) {
 // ---------- AI models: which language model the app uses, its address and key, and whether client text may leave ----------
 async function viewAi() {
   const s = await api('GET', '/api/admin/ai');
+  // "Key saved, ends 1234, set 12 Dec 2026 (40 days ago)", with a warning once it is older than the rotation period.
+  const keyStatus = p => !p.keySaved ? tag('No key saved', '') :
+    `${tag('Key saved', 'ok')} ends ${esc(p.keyLast4 || '????')} · ${p.keySetAt ? `set ${fmtDate(p.keySetAt.slice(0, 10))} (${p.keyAgeDays} days ago)` : 'set before dates were recorded'}
+     ${p.keyStale ? tag('Rotate: older than 90 days', 'late') : ''}`;
   const cards = s.providers.map(p => `
     <fieldset class="ai-provider">
       <legend><label class="inline"><input type="radio" name="provider" value="${esc(p.key)}" ${p.key === s.provider ? 'checked' : ''}>
@@ -1318,13 +1628,22 @@ async function viewAi() {
         ${field('Address', `<input name="baseUrl_${esc(p.key)}" maxlength="300" value="${esc(p.baseUrl)}" placeholder="${esc(p.defaultBaseUrl || 'Enter the address')}" autocomplete="off">`,
           'https:// for a cloud service. http:// is allowed only for a machine on this network.')}
       </div>
-      ${p.needsKey || p.key === 'ifm' ? `<div class="grid2">
-        ${field('API key', `<input type="password" name="key_${esc(p.key)}" maxlength="300" autocomplete="new-password" placeholder="${p.keySaved ? 'Saved. Leave blank to keep it.' : 'Paste the key'}">`,
-          'Stored encrypted. It is never shown again.')}
-        <div class="field"><span class="lbl">Saved key</span>
-          <label class="inline"><input type="checkbox" name="clear_${esc(p.key)}"> Remove the saved key</label>
-          <span class="help">${p.keySaved ? 'A key is saved.' : 'No key saved.'}</span></div>
-      </div>` : ''}
+      <div class="key-box">
+        <p class="key-status">${keyStatus(p)}</p>
+        <div class="grid2">
+          ${field(p.needsKey ? 'API key' : 'API key (optional)', `<input type="password" name="key_${esc(p.key)}" maxlength="300" autocomplete="new-password" placeholder="${p.keySaved ? 'Saved. Leave blank to keep it.' : 'Paste the key'}">`,
+            p.key === 'ollama' ? 'Only if your Ollama server asks for a password. Stored encrypted; never shown again.' : 'Stored encrypted. It is never shown again.')}
+          <div class="field"><span class="lbl">Remove</span>
+            <label class="inline"><input type="checkbox" name="clear_${esc(p.key)}"> Remove the saved key when you save</label></div>
+        </div>
+        ${p.keySaved ? `<div class="grid2">
+          ${field('Rotate: new key', `<input type="password" name="rotate_${esc(p.key)}" maxlength="300" autocomplete="new-password" placeholder="Paste the replacement key">`,
+            'Replacing a key stops the old one working straight away.')}
+          <div class="field"><span class="lbl">Now</span>
+            <div class="actions"><button type="button" class="ghost" data-rotate="${esc(p.key)}">Replace key</button>
+              <button type="button" class="ghost bad" data-revoke="${esc(p.key)}">Remove key now</button></div></div>
+        </div>` : ''}
+      </div>
     </fieldset>`).join('');
 
   app.innerHTML = pageHead('AI models', 'The language model used by the writing assistant and the AI drafts. One model is active for the whole app.') + `
@@ -1349,6 +1668,22 @@ async function viewAi() {
     await api('PUT', '/api/admin/ai', { provider: d.provider, allowCloud: !!d.allowCloud, providers });
   }, 'AI settings saved');
 
+  $$('[data-rotate]').forEach(b => b.onclick = async () => {
+    const input = document.querySelector(`[name="rotate_${b.dataset.rotate}"]`);
+    if (!input.value.trim()) { toast('Paste the replacement key first.'); return; }
+    if (!(await askConfirm('Replace this key? The old key stops working straight away.'))) return;
+    try {
+      await api('POST', `/api/admin/ai/keys/${b.dataset.rotate}`, { apiKey: input.value });
+      toast('Key replaced. The old key no longer works.');
+      await refresh();
+    } catch (err) { toast(err.message); }
+  });
+  $$('[data-revoke]').forEach(b => b.onclick = async () => {
+    if (!(await askConfirm('Remove this key now? Calls to that model will fail until a new key is added.'))) return;
+    try { await api('DELETE', `/api/admin/ai/keys/${b.dataset.revoke}`); toast('Key removed'); await refresh(); }
+    catch (err) { toast(err.message); }
+  });
+
   $('[data-ai-test]').onclick = async () => {
     const out = $('[data-ai-test-result]');
     out.innerHTML = '<p class="muted">Testing… the first run can take a minute while a local model loads.</p>';
@@ -1366,21 +1701,38 @@ function productModal(p) {
   return openModal('Edit product', `
     ${field('Product name', `<input name="name" required maxlength="160" value="${esc(p.name)}">`)}
     ${field('What it does', `<textarea name="description" rows="3" maxlength="5000" data-voice>${esc(p.description || '')}</textarea>`)}`,
-    'Save product',
+    'Save API integration',
     async d => api('PATCH', `/api/products/${p.id}`, { name: d.name, description: d.description || '' }));
 }
 
 // ---------- Projects: list ----------
-async function viewProjects() {
+// The Projects list as a table: the same facts as the cards, one project per row.
+function projectTable(list) {
+  if (!list.length) return '';
+  return `<div class="scroll"><table class="work-table project-table"><thead><tr><th>Project</th><th>Client</th><th>Deadline</th><th>Tech stack</th><th>Stages</th><th>Tasks</th><th>Progress</th></tr></thead><tbody>
+    ${list.map(p => `<tr data-search="${esc(`${p.name} ${p.techStack || ''} ${(p.clients || []).map(c => c.name).join(' ')}`.toLowerCase())}">
+      <td><a href="#/project/${p.id}"><b>${esc(p.name)}</b></a></td>
+      <td>${(p.clients || []).map(c => esc(c.name)).join(', ') || '<span class="muted">No client</span>'}</td>
+      <td>${p.deadline ? `${fmtDate(p.deadline)}<br><small class="${p.daysLeft < 0 ? 'late' : 'muted'}">${p.daysLeft < 0 ? `${-p.daysLeft} days late` : `${p.daysLeft} days left`}</small>` : '<span class="muted">No deadline</span>'}</td>
+      <td>${p.techStack ? esc(p.techStack) : '<span class="late">not recorded yet</span>'}</td>
+      <td>${p.stagesDone}/${p.stagesTotal} done</td>
+      <td>${p.tasksOpen} open${p.tasksOverdue ? ` · <span class="late">${p.tasksOverdue} overdue</span>` : ''}</td>
+      <td><span class="bar small"><i data-w="${p.stagesTotal ? Math.round(100 * p.stagesDone / p.stagesTotal) : 0}"></i></span></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function viewProjects(_, params) {
   const list = projects;
+  const listView = params?.get('view') !== 'cards'; // the list is the default; ?view=cards shows the cards
   const productList = (await api('GET', '/api/products')).products;
   const clientList = can('projects.manage') ? (await api('GET', '/api/clients')).clients : [];
-  app.innerHTML = pageHead('Projects', 'Start a project by naming it, choosing the product it delivers and the client it is for. The client is known from day one.') + `
+  app.innerHTML = pageHead('Projects', 'Start a project by naming it, choosing the API integration it uses and the client it is for. The client is known from day one.') + `
     ${can('projects.manage') ? collapsible('New project', `<form class="stack" data-new-project>
       <div class="grid3">
         ${field('Project name', '<input name="name" required maxlength="160">')}
         ${field('Deadline', '<input type="date" name="deadline" required>')}
-        ${field('Product', `<select name="productId">${opts(productList.map(p => [p.id, p.name]), '', 'Choose a product')}</select>`)}
+        ${field('Planned hours (required)', '<input type="number" name="plannedHours" required min="0.5" step="0.5" max="10000" placeholder="e.g. 400">', 'The project manager enters the hours the whole project is planned for. Each feature added later adds its build hours.')}
+        ${field('API integration (required)', `<select name="productId" required>${opts(productList.map(p => [p.id, p.name]), '', 'Choose an API integration')}</select>`,
+          productList.length ? 'Every project uses one API integration.' : 'No API integrations yet. Add one on the API integrations page first.')}
       </div>
       <div class="grid2">
         ${field('Client', `<select name="clientId">${opts(clientList.map(c => [c.id, c.name]), '', 'Choose a client')}</select>`, 'You can also link the client later on the project page.')}
@@ -1388,18 +1740,50 @@ async function viewProjects() {
       ${field('Description', '<textarea name="description" rows="6" maxlength="2000" data-voice placeholder="What the project is for, the scope, the client, and anything the team must know"></textarea>')}
       <div class="actions"><button>Create project</button></div>
     </form>`, false) : ''}
-    <div class="cards">${list.map(p => `<a class="project-card" href="#/project/${p.id}">
+    <div class="tabs view-switch" role="group" aria-label="Choose a view">
+      <a href="#/projects?view=cards" class="${listView ? '' : 'on'}" ${listView ? '' : 'aria-current="true"'}>Cards</a><a href="#/projects" class="${listView ? 'on' : ''}" ${listView ? 'aria-current="true"' : ''}>List</a></div>
+    <div class="project-search"><label class="sr-only" for="project-search">Search projects</label>
+      <input id="project-search" type="search" maxlength="100" placeholder="Search projects by name, client or tech stack" autocomplete="off"></div>
+    ${listView ? projectTable(list) : ''}
+    <div class="cards project-landing"${listView ? ' hidden' : ''}>${list.map((p, i) => `<a class="project-card tone-${i % 4}" href="#/project/${p.id}" data-search="${esc(`${p.name} ${p.techStack || ''} ${(p.clients || []).map(c => c.name).join(' ')}`.toLowerCase())}">
       <b>${esc(p.name)}</b>
       <span class="muted">${p.deadline ? `Deadline ${fmtDate(p.deadline)} · ${p.daysLeft < 0 ? `<span class="late">${-p.daysLeft} days late</span>` : `${p.daysLeft} days left`}` : 'No deadline set'}</span>
+      <span class="muted">Tech stack: ${p.techStack ? esc(p.techStack) : '<span class="late">not recorded yet</span>'}</span>
       <span>Stages ${p.stagesDone}/${p.stagesTotal} done · ${p.tasksOpen} tasks open${p.tasksOverdue ? ` · <span class="late">${p.tasksOverdue} overdue</span>` : ''}</span>
       <span class="bar"><i data-w="${p.stagesTotal ? Math.round(100 * p.stagesDone / p.stagesTotal) : 0}"></i></span>
-    </a>`).join('') || empty('No projects yet.')}</div>`;
+    </a>`).join('') || empty('No projects yet.')}</div>
+    <p class="muted project-none" id="project-none" hidden>No project matches. Clear the search to see them all.</p>`;
 
   bindCommon();
+  // Filters the cards as you type. Nothing is sent to the server.
+  const search = $('#project-search');
+  search.oninput = () => {
+    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    $$('[data-search]').forEach(card => {
+      const hit = words.every(w => card.dataset.search.includes(w));
+      card.hidden = !hit;
+      if (hit) shown++;
+    });
+    $('#project-none').hidden = shown > 0;
+  };
+  // A deadline already in the past is allowed, but the person is warned at once that the project starts late.
+  const deadline = $('[data-new-project] [name="deadline"]');
+  if (deadline) {
+    const hint = () => {
+      const field = deadline.closest('.field');
+      let note = field?.querySelector('[data-deadline-hint]');
+      if (!note && field) { note = document.createElement('small'); note.dataset.deadlineHint = ''; note.className = 'late'; field.appendChild(note); }
+      if (note) note.textContent = deadline.value && deadline.value < today() ? 'This deadline is already in the past, so the project starts late.' : '';
+    };
+    deadline.oninput = hint;
+    deadline.onchange = hint;
+  }
   onSubmit('[data-new-project]', async d => {
     await api('POST', '/api/projects', {
       name: d.name, description: d.description, deadline: d.deadline,
       productId: d.productId || null, clientId: d.clientId || null,
+      plannedHours: Number(d.plannedHours) || null,
     });
   }, 'Project created with its eight stages');
 }
@@ -1410,11 +1794,14 @@ function projectLifecycleBar(stages) {
   const current = stages.find(s => s.status !== 'completed');
   const steps = stages.map(s => {
     const cls = s.status === 'completed' ? 'done' : s === current ? 'current' : 'todo';
-    return `<li class="lc-step ${cls}">
+    // Each tile opens its stage below (the Stages section), so the stage content is one click away.
+    const next = s.status === 'completed' ? 'Open stage' : s === current && s.status !== 'in-progress' ? 'Start stage' : 'Open stage';
+    return `<li><button type="button" class="lc-step ${cls}" data-open-stage="${s.id}" aria-label="${esc(s.name)}: ${next}">
       <span class="lc-dot">${s.status === 'completed' ? '✓' : s.order}</span>
       <span class="lc-name">${esc(s.name)}</span>
       <span class="lc-state">${s.status === 'completed' ? 'Completed' : s === current ? (s.status === 'in-progress' ? 'In progress' : 'Current') : 'Not started'}</span>
-    </li>`;
+      <span class="lc-action">${next} →</span>
+    </button></li>`;
   }).join('');
   const done = stages.filter(s => s.status === 'completed').length;
   return `<section class="card lifecycle">
@@ -1424,7 +1811,7 @@ function projectLifecycleBar(stages) {
 }
 
 // ---------- One project: everything about it in collapsible sections ----------
-async function viewProject(id) {
+async function viewProject(id, params) {
   const [detail, timeline, report, doc, forecast] = await Promise.all([
     api('GET', `/api/projects/${id}`),
     api('GET', `/api/projects/${id}/timeline`),
@@ -1448,44 +1835,88 @@ async function viewProject(id) {
 
   app.innerHTML = `<p><a href="#/projects">← All projects</a></p>
     <header class="page-head"><h1>${esc(p.name)}</h1>
-      <p class="muted">${p.deadline ? `Deadline ${fmtDate(p.deadline)} · ${daysLabel(p.deadline)}` : 'No deadline set'}</p></header>
-    ${projectLifecycleBar(detail.stages)}
-    ${collapsible('Overview and deadline', overviewBlock(p, canManage), true)}
-    ${collapsible('Timeline chart', timelineChart(timeline), true, 'stages and tasks against the deadline')}
-    ${collapsible('Forecast from real effort', forecastBlock(forecast), true, 'updates as work is finished, added or delayed')}
-    ${collapsible('Team and responsibilities', teamBlock(detail, canManage), true)}
-    ${collapsible('Clients', clientRecordsBlock(id, detail.clients || [], clientRecords, canManage), true, 'linked client organisations')}
-    ${collapsible('Portal logins: who sees this project in the portal', customerBlock(id, detail, customerList, projectCustomers, canManage), false)}
-    ${costs ? collapsible('Costs and suppliers', costsBlock(costs, suppliers), false, 'what this project has cost') : ''}
-    ${collapsible('Stages and procedures', stagesBlock(detail), false, 'eight steps, each with a questionnaire')}
-    ${collapsible('Tasks and bugs: how each one went, step by step', reportBlock(report), true, 'collapse a task to see its timeline')}
-    ${collapsible('Project document: requirements, approach and milestones', documentBlock(doc, id), true, 'what must be built, how, and the dates')}
-    ${collapsible('Project committee: who is responsible on the client side', committeeBlock(delivery.committee, can('work.edit')), true, 'project manager, end-user manager, beneficiary, sponsor')}
-    ${collapsible('Client requirements and feature requests', requirementsBlock(id, projectItems, can('work.edit')), true, 'each feature, with its bugs and enhancements')}
-    ${collapsible('Stage board: move features, bugs and enhancements through the life cycle', lifecycleBoard(projectItems, lifecycle), true, 'tick one or many, then answer the checklist')}
-    ${collapsible('Product and features', `${productBlock(detail.project.productId, detail.project.productId, delivery.products, can('projects.manage'))}${featureBlock(delivery.features)}`, true, 'what this project builds')}
-    ${collapsible('Epics, stories and subtasks', hierarchyBlock(projectItems), true, 'epic for each module, stories under it, subtasks under each story')}
-    ${collapsible('Workflow check: is the project ready to move on?', workflowBlock(delivery.workflow), true)}
-    ${collapsible('Test cases: testers check each case and discuss it', `${await testBlock(delivery)}${can('work.edit') ? collapsible('Add a test case', testFormHtml(items.filter(i => i.projectId === id)), false) : ''}`, true, `${delivery.tests.summary.total} cases`)}
-    ${collapsible('Reminders and client meetings', reminderBlock(delivery.reminders, can('work.edit')), true, 'deadlines, follow-ups and meetings')}
-    ${delivery.payments ? collapsible('Payment schedule for finance', paymentBlock(delivery.payments, can('costs.manage')), false, 'what the client owes, and when') : ''}
-    ${collapsible('Sprints', `<p><a href="#/sprints">Open sprints and the backlog for this project →</a></p>`, false)}`;
+      <p class="muted">${p.deadline ? `Deadline ${fmtDate(p.deadline)} · ${daysLabel(p.deadline)}` : 'No deadline set'}</p>
+      <p class="muted">Tech stack: ${detail.techStack ? esc(detail.techStack) : '<span class="late">not recorded yet. Write it in the project brief below.</span>'}</p></header>
+    ${tabbed([
+      ['overview', 'Overview', `${projectLifecycleBar(detail.stages)}
+        <section class="card hours-health" data-hours-health="${id}"><p class="muted">Loading the hours…</p></section>
+        ${collapsible('Forecast from real effort', forecastBlock(forecast), true, 'updates as work is finished, added or delayed')}
+        ${collapsible('About and deadline', overviewBlock(p, canManage), true)}
+        ${collapsible('API integration', productBlock(id, p.productId, delivery.products, canManage), true, 'what this project delivers')}
+        ${collapsible('Sprints', `<p><a href="#/sprints?project=${id}">Open sprints and the backlog for this project →</a></p>`, false)}`],
+      ['features', 'Features', featuresTab(id, p.productId, delivery.features, can('work.edit'))],
+      ['changes', 'Bugs, tasks & news', changesTab(id)],
+      ['board', 'Board', `${boardHtml(projectItems.filter(i => WORK_TYPES.includes(i.type)), id)}
+        ${can('work.edit') ? collapsible('Move many items at once', lifecycleBoard(projectItems, lifecycle), false, 'tick several, then answer the checklist once') : ''}`],
+      ['gantt', 'Gantt chart', `<section class="card">${ganttChart(projectItems, timeline)}</section>`],
+      ['people', 'Team & clients', `${collapsible('Team and responsibilities', teamBlock(detail, canManage), true)}
+        ${collapsible('Clients', clientRecordsBlock(id, detail.clients || [], clientRecords, canManage), true, 'linked client organisations')}
+        ${collapsible('Project committee: who is responsible on the client side', committeeBlock(delivery.committee, can('work.edit')), true, 'project manager, end-user manager, beneficiary, sponsor')}
+        ${collapsible('Portal logins: who sees this project in the portal', customerBlock(id, detail, customerList, projectCustomers, canManage), false)}`],
+      ['stages', 'Stages & documents', `${collapsible('Workflow check: is the project ready to move on?', workflowBlock(delivery.workflow), true)}
+        ${collapsible('Stages and procedures', stagesBlock(detail), true, 'eight steps, each with a questionnaire')}
+        ${collapsible('Project document: requirements, approach and milestones', documentBlock(doc, id), false, 'what must be built, how, and the dates')}`],
+      ['testing', 'Testing & reminders', `${collapsible('Test cases: testers check each case and discuss it', `${await testBlock(delivery)}${can('work.edit') ? collapsible('Add a test case', testFormHtml(projectItems), false) : ''}`, true, `${delivery.tests.summary.total} cases`)}
+        ${collapsible('Reminders and client meetings', reminderBlock(delivery.reminders, can('work.edit')), true, 'deadlines, follow-ups and meetings')}
+        ${collapsible('How each task and bug went, step by step', reportBlock(report), false, 'open one to see its timeline')}`],
+      ...(costs || delivery.payments ? [['money', 'Costs & payments', `${costs ? collapsible('Costs and suppliers', costsBlock(costs, suppliers), true, 'what this project has cost') : ''}
+        ${delivery.payments ? collapsible('Payment schedule for finance', paymentBlock(delivery.payments, can('costs.manage')), true, 'what the client owes, and when') : ''}`]] : []),
+    ], params?.get('tab'))}`;
 
   bindCommon();
   bindDelivery(id, delivery);
-  bindLifecycle(id);
+  bindLifecycle();
+  bindBoard();
   bindDocument(id);
   bindProjectForms(id, detail);
+  paintHoursHealth(id, canManage);
+}
+
+// The project's hours: the hours planned against the hours spent by the whole team. Everyone who can see the project sees
+// the bar and whether it is healthy or bleeding. Only the project managers can change the planned hours. Money is never shown here.
+async function paintHoursHealth(id, canManage) {
+  const box = document.querySelector(`[data-hours-health="${id}"]`);
+  if (!box) return;
+  try {
+    const h = await api('GET', `/api/projects/${id}/hours`);
+    const bleeding = h.status === 'bleeding';
+    const left = Math.abs(h.remainingHours).toFixed(1);
+    // With no planned hours there is no bar to measure against: say so, and point the manager at the form below.
+    const unplanned = !h.plannedHours;
+    const headTag = bleeding ? tag(unplanned ? 'Bleeding: hours spent with nothing planned' : 'Bleeding: over the planned hours', 'bad')
+      : unplanned ? tag('No hours planned', '') : tag('Healthy', 'ok');
+    const summary = unplanned ? `${h.actualHours} h spent so far.` : `${h.actualHours} h spent of ${h.plannedHours} h planned`;
+    const note = unplanned
+      ? `Nothing is planned against this project yet. ${canManage ? 'Enter the planned hours below.' : 'A project manager sets them.'}`
+      : `${bleeding ? `${left} h over the planned hours.` : `${left} h left to spend.`} Planned hours are the hours entered at onboarding plus the build hours of each feature and enhancement. Spent hours are the timers of every team member.`;
+    box.innerHTML = `<div class="row between"><h2>Hours ${headTag}</h2>
+        <span class="muted">${summary}</span></div>
+      ${unplanned ? '' : `<span class="bar"><i data-w="${Math.min(100, h.percent)}"></i></span>`}
+      <p class="muted small">${note}</p>
+      ${canManage ? `<form class="row" data-planned-hours><label>Planned hours <input type="number" name="plannedHours" min="0.5" step="0.5" max="10000" value="${h.plannedHours}" required></label><button class="small">Save planned hours</button></form>` : ''}`;
+    $$('[data-w]', box).forEach(el => { el.style.width = `${el.dataset.w}%`; });
+    if (canManage) onSubmit(`[data-hours-health="${id}"] [data-planned-hours]`, async f => {
+      await api('PATCH', `/api/projects/${id}/hours`, { plannedHours: Number(f.plannedHours) });
+      await paintHoursHealth(id, canManage);
+    }, 'Planned hours saved');
+  } catch (err) {
+    box.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
 }
 
 // The project's finish date, worked out from how long finished work of each type has really taken.
 function forecastBlock(f) {
+  if (f.status === 'nothing-to-forecast') {
+    return `<p>${tag('Nothing to forecast', '')} There is no open work, so no finish date is given.</p>
+      <p class="muted">Add tasks, features or bugs to the project and the forecast will appear here.</p>`;
+  }
   const status = { 'on-track': tag('On track', 'ok'), 'at-risk': tag('At risk', 'late'), 'no-deadline': tag('No deadline set') }[f.status] || '';
   const margin = f.status === 'at-risk' ? ` · ${-f.slackDays} working days late`
     : f.status === 'on-track' && f.project.deadline ? ` · ${f.slackDays} working days to spare` : '';
   return `<p>${status} Forecast finish <b>${fmtDate(f.finish)}</b>${f.project.deadline ? ` against the deadline ${fmtDate(f.project.deadline)}` : ''}${margin}.</p>
     <p class="muted">${f.remainingDays} working days of work left, shared by ${f.team} developer${f.team === 1 ? '' : 's'} and lead${f.team === 1 ? '' : 's'}.
       Based on ${f.historyItems} finished item${f.historyItems === 1 ? '' : 's'} from the last year.</p>
+    <p class="muted">How it is worked out: each open item gets the typical working days for its type, from finished items of that type in the last year. The total is shared across the team, and the finish date counts working days from today.</p>
     ${f.byType.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th class="num">Open</th><th class="num">Typical working days each</th><th class="num">Based on finished items</th></tr></thead><tbody>
       ${f.byType.map(r => `<tr><td>${esc(TYPE_LABEL[r.type] || r.type)}</td><td class="num">${r.open}</td><td class="num">${r.typicalDays}</td>
         <td class="num">${r.basedOn || 'none yet: 3 days assumed'}</td></tr>`).join('')}</tbody></table></div>` : empty('No open work to forecast.')}`;
@@ -1505,38 +1936,6 @@ function overviewBlock(p, canManage) {
         <button>Save project details</button>
       </div>
     </form>`;
-}
-
-// Bars for each stage (planned span) and each task (start to due), on one scale with the deadline.
-function timelineChart(t) {
-  const spans = [];
-  t.stages.forEach(s => { if (s.start || s.end) spans.push({ label: s.name, kind: 'stage', status: s.status, start: s.start || s.end, end: s.end || s.start }); });
-  t.tasks.forEach(k => { if (k.startDate || k.dueDate) spans.push({ label: k.title, kind: 'task', status: k.status, start: k.startDate || k.dueDate, end: k.dueDate || k.startDate }); });
-  if (!spans.length && !t.project.deadline) return empty('Set planned dates on stages, or give tasks dates, to see the chart.');
-
-  const dates = spans.flatMap(s => [s.start, s.end]);
-  if (t.project.deadline) dates.push(t.project.deadline);
-  dates.push(t.today);
-  dates.sort();
-  const min = dayAfter(dates[0], -2), max = dayAfter(dates[dates.length - 1], 2);
-  const total = Math.max(1, daysBetween(min, max));
-  const pos = d => (100 * daysBetween(min, d) / total).toFixed(2);
-  const width = (a, b) => Math.max(1.2, 100 * (daysBetween(a, b) + 1) / total).toFixed(2);
-
-  const rows = spans.map(s => {
-    const done = ['completed', 'fixed', 'done'].includes(s.status);
-    return `<div class="gantt-row">
-      <div class="gantt-label">${tag(s.kind === 'stage' ? 'Stage' : 'Task', s.kind)} ${esc(s.label)}</div>
-      <div class="gantt-track">
-        <span class="gantt-bar ${done ? 'done' : ''}" data-left="${pos(s.start)}" data-w="${width(s.start, s.end)}" title="${esc(s.label)}: ${fmtDate(s.start)} to ${fmtDate(s.end)}"></span>
-      </div></div>`;
-  }).join('');
-  const marker = t.project.deadline
-    ? `<div class="gantt-marker deadline" data-left="${pos(t.project.deadline)}"><span>Deadline ${fmtDate(t.project.deadline)}</span></div>` : '';
-  const todayMark = `<div class="gantt-marker today" data-left="${pos(t.today)}"><span>Today</span></div>`;
-  return `<div class="gantt"><div class="gantt-head"><span>${fmtDate(min)}</span><span>${fmtDate(max)}</span></div>
-    <div class="gantt-body">${rows}${marker}${todayMark}</div></div>
-    <p class="muted">Bars show planned stage dates and task start-to-due dates. Done items are green.</p>`;
 }
 
 function teamBlock(detail, canManage) {
@@ -1563,10 +1962,10 @@ function clientRecordsBlock(projectId, linked, all, canManage) {
     ? `<div class="scroll"><table><thead><tr><th>Client</th><th>Main contact</th><th>Period for this client</th><th>Short description</th><th></th></tr></thead><tbody>
       ${linked.map(c => `<tr>
         <td><a href="#/client/${c.clientId}">${esc(c.name)}</a></td>
-        <td>${esc(c.mainContact || '—')}</td>
-        <td class="nowrap">${c.startDate ? fmtDate(c.startDate) : '—'} to ${c.endDate ? fmtDate(c.endDate) : '—'}</td>
+        <td>${c.mainContact ? esc(c.mainContact) : '<span class="muted">Not set</span>'}</td>
+        <td class="nowrap">${c.startDate || c.endDate ? `${c.startDate ? fmtDate(c.startDate) : '—'} to ${c.endDate ? fmtDate(c.endDate) : '—'}` : '<span class="muted">Not set</span>'}</td>
         <td>${esc(c.shortDescription || '—')}</td>
-        <td>${canManage ? `<button class="link" data-unlink-client="${c.clientId}">unlink</button>` : ''}</td></tr>`).join('')}
+        <td>${canManage ? `<button class="ghost small" data-unlink-client="${c.clientId}">Unlink</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>`
     : empty('No client is linked to this project yet.');
   if (!canManage) return rows;
@@ -1726,7 +2125,7 @@ function bindProjectForms(id, detail) {
   }, 'Client linked. Set its period and description on the client page.');
   $$('[data-unlink-client]').forEach(b => {
     b.onclick = async () => {
-      if (!confirm('Unlink this client from the project?')) return;
+      if (!(await askConfirm('Unlink this client from the project?'))) return;
       try { await api('DELETE', `/api/clients/${b.dataset.unlinkClient}/projects/${id}`); toast('Client unlinked'); await refresh(); }
       catch (err) { toast(err.message); }
     };
@@ -1747,11 +2146,19 @@ function bindProjectForms(id, detail) {
   }, 'Supplier added');
   $$('[data-del-cost]').forEach(b => {
     b.onclick = async () => {
-      if (!confirm('Remove this cost?')) return;
+      if (!(await askConfirm('Remove this cost?'))) return;
       try { await api('DELETE', `/api/costs/${b.dataset.delCost}`); toast('Cost removed'); await refresh(); } catch (err) { toast(err.message); }
     };
   });
-  onSubmit('[data-deadline]', async d => {
+  // A date that is only partly typed is not a cleared date: the person is asked to finish it, and nothing is saved.
+  const dl = $('[data-deadline] [name="deadline"]');
+  $('[data-deadline]')?.setAttribute('novalidate', '');
+  dl?.addEventListener('input', () => setFieldError(dl, ''));
+  // Picking a date saves it at once, so no separate Save click is needed (the first click after the picker closed was lost).
+  dl?.addEventListener('change', () => { if (!dl.validity.badInput) $('[data-deadline]')?.requestSubmit(); });
+  onSubmit('[data-deadline]', async (d, f) => {
+    if (dl?.validity.badInput) { setFieldError(dl, 'Enter the full date, such as 1 Jan 2027, or clear the field to remove the deadline.'); dl.focus(); throw new Error('Finish the deadline date first.'); }
+    setFieldError(dl, '');
     await api('PATCH', `/api/projects/${id}`, { description: d.description ?? '', deadline: d.deadline || null });
   }, 'Project details saved');
 
@@ -1837,7 +2244,7 @@ function bindProjectForms(id, detail) {
     const bugsBox = $(`[data-stage-bugs="${s.id}"]`);
     if (bugsBox) {
       const bugs = items.filter(i => i.type === 'bug' && i.stageId === s.id);
-      bugsBox.innerHTML = `<h3>Bugs raised in this stage (${bugs.length})</h3>${bugRows(bugs)}`;
+      bugsBox.innerHTML = `<h3>Bugs raised in this stage (${bugs.length})</h3>${workTable(bugs, { project: false })}`;
     }
   });
 }
@@ -1911,7 +2318,7 @@ async function viewSprints(_, params) {
 
 function taskRowsForSprint(sprintId) {
   const list = items.filter(i => i.sprintId === sprintId);
-  return list.length ? taskRows(list) : empty('Nothing in this sprint yet. Move items here from the backlog.');
+  return list.length ? workTable(list, { project: false }) : empty('Nothing in this sprint yet. Move items here from the backlog.');
 }
 
 async function burndownHtml(sprintId) {
@@ -1943,66 +2350,15 @@ function backlogTable(list, sprints) {
 }
 
 // ---------- Features and bugs ----------
-// Labels for the work types. A "feature" is shown as a story: the unit that is built, under an epic.
-const TYPE_LABEL = { epic: 'Epic', feature: 'Story', bug: 'Bug', enhancement: 'Enhancement', task: 'Task', subtask: 'Subtask', announcement: 'Announcement' };
+// Labels for the work types. A feature is the unit that is built, under an epic.
+const TYPE_LABEL = { epic: 'Epic', feature: 'Feature', bug: 'Bug', enhancement: 'Enhancement', task: 'Task', subtask: 'Subtask', announcement: 'Announcement' };
 
-async function viewWork(_, params) {
-  const show = params.get('show') || 'epics';
-  const epics = items.filter(i => i.type === 'epic');
-  const features = items.filter(i => i.type === 'feature');
-  const bugs = items.filter(i => i.type === 'bug');
-  const enhancements = items.filter(i => i.type === 'enhancement');
-  const announcements = items.filter(i => i.type === 'announcement');
-  const formType = { epics: 'epic', features: 'feature', bugs: 'bug', enhancements: 'enhancement', announcements: 'announcement' }[show] || 'feature';
-  const tabs = [['epics', 'Epics', epics.length], ['features', 'Stories', features.length], ['bugs', 'Bugs', bugs.length],
-    ['enhancements', 'Enhancements', enhancements.length], ['announcements', 'Announcements', announcements.length]];
-
-  const body = show === 'bugs' ? card('All bugs', bugRows(bugs))
-    : show === 'enhancements' ? card('All enhancements', taskRows(enhancements))
-    : show === 'announcements' ? card('All announcements', taskRows(announcements))
-    : show === 'features' ? card('All stories', storyRows(features, items))
-    : card('All epics', epicRows(epics, features, items));
-
-  app.innerHTML = pageHead('Epics, stories and bugs', 'An epic is the bigger picture of a module. A story is what gets built, with subtasks and tasks under it. A bug belongs to a story.') + `
-    <div class="tabs">${tabs.map(([k, l, n]) => `<a href="#/work?show=${k}" class="${k === show ? 'on' : ''}">${l} (${n})</a>`).join('')}</div>
-    ${can('work.edit') ? collapsible('Import a file', importPanel(), false, 'CSV or Excel: many items at once') : ''}
-    ${can('work.edit') ? collapsible(`New ${TYPE_LABEL[formType].toLowerCase()}`, newItemForm(formType), true) : ''}
-    ${can('work.edit') && show === 'features' ? collapsible('New subtask under a story or task', newItemForm('subtask'), false) : ''}
-    ${body}`;
-
-  bindCommon();
-  const submitNewItem = async d => {
-    await api('POST', '/api/items', {
-      type: d.type, title: d.title, description: d.description, projectId: d.projectId || null,
-      parentId: d.parentId || null, severity: d.severity || null, assigneeIds: [me.id],
-      ...briefValues(d, d.type), priority: d.priority || null,
-    });
-  };
-  // Each form has its own id, so the subtask form and the type form on this page both submit.
-  onSubmit(`#new-item-${formType}`, submitNewItem, 'Saved');
-  if (show === 'features') onSubmit('#new-item-subtask', submitNewItem, 'Saved');
-  bindImport();
-}
-
-// Stories as a table, with the epic each one sits under and how many subtasks and bugs it has.
-function storyRows(features, all) {
-  if (!features.length) return empty('No stories yet.');
-  return `<div class="scroll"><table><thead><tr><th>Story</th><th>Epic</th><th>Project</th><th>Status</th><th>Subtasks</th><th>Bugs</th><th>Open bugs</th></tr></thead><tbody>
-    ${features.map(f => {
-      const epic = f.parentId ? all.find(i => i.id === f.parentId) : null;
-      const subs = all.filter(i => i.parentId === f.id && i.type === 'subtask').length;
-      const mine = all.filter(i => i.parentId === f.id && i.type === 'bug');
-      const open = mine.filter(b => !['fixed', 'done'].includes(b.status)).length;
-      return `<tr><td><a href="#/item/${f.id}">${esc(f.title)}</a></td><td>${epic ? esc(epic.title) : '<span class="muted">No epic</span>'}</td>
-        <td>${esc(projectName(f.projectId))}</td><td>${tag(STATUS[f.status] || f.status)}</td><td>${subs}</td><td>${mine.length}</td><td>${open}</td></tr>`;
-    }).join('')}</tbody></table></div>`;
-}
-
-// Epics as a table, with the number of stories under each.
+// Epics as a table, with the number of features under each.
 function epicRows(epics, features) {
-  if (!epics.length) return empty('No epics yet. An epic groups the stories of one module.');
-  return `<div class="scroll"><table><thead><tr><th>Epic</th><th>Project</th><th>Status</th><th>Stories</th></tr></thead><tbody>
-    ${epics.map(e => `<tr><td><a href="#/item/${e.id}">${esc(e.title)}</a></td><td>${esc(projectName(e.projectId))}</td>
+  if (!epics.length) return empty('No epics yet. An epic groups the features of one module.');
+  return `<div class="scroll"><table><thead><tr><th>Epic</th><th>Project</th><th>Status</th><th>Features</th></tr></thead><tbody>
+    ${epics.map(e => `<tr><td><a href="#/item/${e.id}">${esc(e.title)}</a>
+      <small class="muted">${esc(e.assignees.map(a => a.name).join(', ') || 'Nobody yet')}${e.startDate ? ` · from ${fmtDate(e.startDate)}` : ''}</small></td><td>${esc(projectName(e.projectId))}</td>
       <td>${tag(STATUS[e.status] || e.status)}</td><td>${features.filter(f => f.parentId === e.id).length}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -2011,7 +2367,7 @@ function hierarchyBlock(projectItems) {
   const epics = projectItems.filter(i => i.type === 'epic');
   const stories = projectItems.filter(i => i.type === 'feature');
   const subtasks = projectItems.filter(i => i.type === 'subtask');
-  if (!epics.length && !stories.length) return empty('No epics or stories yet. Add an epic for each module, then the stories under it.');
+  if (!epics.length && !stories.length) return empty('No epics or features yet. Add an epic for each module, then the features under it.');
   const line = i => `<a href="#/item/${i.id}">${esc(i.title)}</a> ${tag(STATUS[i.status] || i.status, ['fixed', 'done'].includes(i.status) ? 'ok' : '')}`;
   const storyTree = (story) => {
     const subs = subtasks.filter(s => s.parentId === story.id);
@@ -2020,8 +2376,8 @@ function hierarchyBlock(projectItems) {
   const orphans = stories.filter(s => !s.parentId || !epics.some(e => e.id === s.parentId));
   return `<ul class="plain">${epics.map(e => {
     const mine = stories.filter(s => s.parentId === e.id);
-    return `<li><b>Epic:</b> ${line(e)}${mine.length ? `<ul class="plain">${mine.map(storyTree).join('')}</ul>` : '<p class="muted">No stories under this epic yet.</p>'}</li>`;
-  }).join('')}${orphans.length ? `<li><b>Stories without an epic</b><ul class="plain">${orphans.map(storyTree).join('')}</ul></li>` : ''}</ul>`;
+    return `<li><b>Epic:</b> ${line(e)}${mine.length ? `<ul class="plain">${mine.map(storyTree).join('')}</ul>` : '<p class="muted">No features under this epic yet.</p>'}</li>`;
+  }).join('')}${orphans.length ? `<li><b>Features without an epic</b><ul class="plain">${orphans.map(storyTree).join('')}</ul></li>` : ''}</ul>`;
 }
 
 function importPanel() {
@@ -2053,7 +2409,7 @@ function bindImport() {
       const csv = /\.csv$/i.test(file.name);
       const { ok, data } = await upload(`/api/items/import${csv ? '?format=csv' : ''}`, file);
       if (ok) {
-        toast(`Imported ${data.created}: ${data.features} stories, ${data.bugs} bugs, ${data.enhancements} enhancements, ${data.announcements} announcements`);
+        toast(`Imported ${data.created}: ${data.features} features, ${data.bugs} bugs, ${data.enhancements} enhancements, ${data.announcements} announcements`);
         await refresh();
         return;
       }
@@ -2064,27 +2420,6 @@ function bindImport() {
     } catch (err) { toast(err.message); }
     button.disabled = false;
   };
-}
-
-function newItemForm(type) {
-  const features = items.filter(i => i.type === 'feature');
-  const epics = items.filter(i => i.type === 'epic');
-  const parents = items.filter(i => i.type === 'feature' || i.type === 'task');
-  return `<form class="stack" data-new-item id="new-item-${type}">
-    <input type="hidden" name="type" value="${type}">
-    <div class="grid3">
-      ${field('Project', `<select name="projectId" required>${opts(projects.map(p => [p.id, p.name]), '', 'Choose...')}</select>`)}
-      ${type === 'bug' ? field('Belongs to story', `<select name="parentId" required>${opts(features.map(f => [f.id, f.title]), '', 'Choose a story')}</select>`) : ''}
-      ${type === 'feature' ? field('Epic (optional)', `<select name="parentId">${opts(epics.map(e => [e.id, e.title]), '', 'No epic yet')}</select>`) : ''}
-      ${type === 'subtask' ? field('Belongs to story or task', `<select name="parentId" required>${opts(parents.map(f => [f.id, `${TYPE_LABEL[f.type]}: ${f.title}`]), '', 'Choose a story or task')}</select>`) : ''}
-      ${type === 'bug' ? field('Severity', `<select name="severity">${opts(SEVERITY.map(s => [s, s]), 'medium')}</select>`) : ''}
-      ${field('Priority', `<select name="priority">${opts(PRIORITY.map(p => [p, p]), '', 'Not set')}</select>`)}
-    </div>
-    ${field('Title', `<input name="title" required maxlength="200" placeholder="${type === 'bug' ? 'What went wrong?' : 'What does the client get?'}">`)}
-    ${field('Details', '<textarea name="description" rows="3" maxlength="5000" data-voice placeholder="Any background that helps"></textarea>')}
-    ${briefFields(type)}
-    <div class="actions"><button>Create ${type}</button></div>
-  </form>`;
 }
 
 // ---------- Morning report: what each person did on the last working day ----------
@@ -2111,7 +2446,7 @@ async function viewMorning(_, params) {
         ${field('From', `<input type="date" name="from" value="${esc(shownFrom)}" max="${esc(today())}">`)}
         ${field('To', `<input type="date" name="to" value="${esc(shownTo)}" max="${esc(today())}">`)}
         ${field('Who', `<select name="scope">${opts(scopeOptions, scope)}</select>`)}
-        ${field('Person', `<select name="user"><option value="">Everyone in this view</option>${people.map(p => `<option value="${p.id}" ${p.id === user ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`)}
+        ${multiField('user', 'Person', people.map(p => [p.id, p.name]), user, 'Everyone in this view')}
         <button class="ghost">Show</button>
       </form>
       <p class="muted">${days.length > 1 ? `${days.length} days, person-days shown in the totals.` : `Day: ${fmtDate(shownFrom)}.`}</p>
@@ -2130,8 +2465,8 @@ async function viewMorning(_, params) {
   const form = $('#morning-filter');
   form.onsubmit = e => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(form));
-    location.hash = `#/morning?from=${d.from}&to=${d.to}&scope=${d.scope}${d.user ? `&user=${d.user}` : ''}`;
+    const d = readFilterForm(form, ['user']);
+    location.hash = filterAddress('morning', { from: d.from, to: d.to, scope: d.scope, user: d.user });
   };
 }
 
@@ -2142,16 +2477,15 @@ async function viewSearch(_, params) {
   const status = params.get('status') || '';
   const query = new URLSearchParams({ ...(q ? { q } : {}), ...(type ? { type } : {}), ...(status ? { status } : {}) });
   const r = await api('GET', `/api/items/search?${query}`);
-  const typeOptions = [['epic', 'Epic'], ['feature', 'Story'], ['subtask', 'Subtask'], ['bug', 'Bug'], ['enhancement', 'Enhancement'], ['announcement', 'Announcement'], ['task', 'Task']];
-  const statusOptions = [['open', 'Requested'], ['in-progress', 'In development'], ['ready-for-test', 'Ready for test'],
-    ['in-test', 'In test'], ['fixed', 'Delivered'], ['done', 'Accepted by client']];
+  const typeOptions = [['epic', 'Epic'], ['feature', 'Feature'], ['subtask', 'Subtask'], ['bug', 'Bug'], ['enhancement', 'Enhancement'], ['announcement', 'Announcement'], ['task', 'Task']];
+  const statusOptions = STAGES;
   app.innerHTML = pageHead('Search items', 'Find any feature, bug, enhancement or task by its title, details, acceptance criteria or steps.') + `
     <section class="card">
-      <form class="row" id="item-search">
+      <form class="sheet-filter" id="item-search">
         ${field('Search for', `<input type="search" name="q" value="${esc(q)}" placeholder="e.g. invoice, SSO, timeout">`)}
-        ${field('Type', `<select name="type">${opts(typeOptions, type, 'Any type')}</select>`)}
-        ${field('Status', `<select name="status">${opts(statusOptions, status, 'Any status')}</select>`)}
-        <button>Search</button>
+        ${multiField('type', 'Type', typeOptions, type, 'Any type')}
+        ${multiField('status', 'Status', statusOptions, status, 'Any status')}
+        <div class="actions"><button>Show</button></div>
       </form>
     </section>
     ${card(`Results (${r.total}${r.total > r.rows.length ? `, showing the first ${r.rows.length}` : ''})`, r.rows.length ? `<div class="scroll"><table><thead><tr><th>Title</th><th>Type</th><th>Project</th><th>Status</th><th>Assigned to</th><th>Due</th></tr></thead><tbody>
@@ -2163,8 +2497,8 @@ async function viewSearch(_, params) {
   const form = $('#item-search');
   form.onsubmit = e => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(form));
-    location.hash = `#/search?${new URLSearchParams({ ...(d.q ? { q: d.q } : {}), ...(d.type ? { type: d.type } : {}), ...(d.status ? { status: d.status } : {}) })}`;
+    const d = readFilterForm(form, ['type', 'status']);
+    location.hash = filterAddress('search', { q: d.q, type: d.type, status: d.status });
   };
 }
 
@@ -2205,7 +2539,7 @@ async function viewInsights(_, params) {
       <form class="row" id="insight-filter">
         ${field('From', `<input type="date" name="from" value="${esc(r.from)}">`)}
         ${field('To', `<input type="date" name="to" value="${esc(r.to)}">`)}
-        ${field('Person', `<select name="user">${opts(r.choices.map(c => [c.id, c.name]), user, 'Everyone I can see')}</select>`)}
+        ${multiField('user', 'Person', r.choices.map(c => [c.id, c.name]), user, 'Everyone I can see')}
         <button class="ghost">Show</button>
       </form>
       <div class="kpis">
@@ -2232,8 +2566,8 @@ async function viewInsights(_, params) {
   const form = $('#insight-filter');
   form.onsubmit = e => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(form));
-    location.hash = `#/insights?${new URLSearchParams({ from: d.from, to: d.to, ...(d.user ? { user: d.user } : {}) })}`;
+    const d = readFilterForm(form, ['user']);
+    location.hash = filterAddress('insights', { from: d.from, to: d.to, user: d.user });
   };
 }
 
@@ -2268,9 +2602,10 @@ function columnChart(days, key, unit) {
     const tip = `${fmtDate(d.date)}: ${d[key]}${unit ? ` ${unit}` : ''}`;
     return `<g class="chart-slot"><title>${esc(tip)}</title>
       <rect class="chart-hit" x="${x}" y="0" width="${slot}" height="${base}"></rect>
-      ${d[key] > 0 ? `<rect class="chart-bar" x="${x + (slot - barWidth) / 2}" y="${top}" width="${barWidth}" height="${base - top}" rx="2"></rect>` : ''}</g>`;
+      ${d[key] > 0 ? `<rect class="chart-bar" fill="url(#chartGrad)" x="${x + (slot - barWidth) / 2}" y="${top}" width="${barWidth}" height="${base - top}" rx="3"></rect>` : ''}</g>`;
   }).join('');
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Column chart, highest value ${peak}">
+    <defs><linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="chart-stop-top"></stop><stop offset="1" class="chart-stop-bottom"></stop></linearGradient></defs>
     <line class="chart-grid" x1="${left}" x2="${width}" y1="${y(peak)}" y2="${y(peak)}"></line>
     <line class="chart-grid" x1="${left}" x2="${width}" y1="${base}" y2="${base}"></line>
     <text class="chart-label" x="${left - 6}" y="${y(peak) + 4}" text-anchor="end">${peak}</text>
@@ -2283,8 +2618,11 @@ function columnChart(days, key, unit) {
 
 // ---------- Team day: attendance, logs and presentations ----------
 async function viewTeam(_, params) {
-  const date = params.get('date') || today();
-  const day = await api('GET', `/api/day?date=${date}`);
+  // With no date in the address, the server picks today in its own time zone, so a browser in another zone
+  // sees the same day that the sign-in was recorded on.
+  const requested = params.get('date');
+  const day = await api('GET', requested ? `/api/day?date=${requested}` : '/api/day');
+  const date = day.date;
   const presented = new Set(day.presented.map(p => p.userId));
   const rows = day.attendance.map(a => `<tr>
     <td>${esc(a.name)}</td><td>${badge(a.status)}</td><td>${fmtTime(a.firstLogin)}</td>
@@ -2323,47 +2661,8 @@ async function viewTeam(_, params) {
   });
 }
 
-// ---------- Client requirements, feature requests and the agile life cycle ----------
-const LIFECYCLE_LABEL = {
-  open: 'Requested', 'in-progress': 'In development', 'ready-for-test': 'Ready for test',
-  'in-test': 'In test', fixed: 'Delivered', done: 'Accepted by client',
-};
-const lifecycleLabel = s => LIFECYCLE_LABEL[s] || s;
-
-// Features with the bugs and enhancements attached to each one, in their own columns.
-function requirementsBlock(id, projectItems, canEdit) {
-  const features = projectItems.filter(i => i.type === 'feature');
-  const rows = features.length
-    ? `<div class="scroll"><table><thead><tr><th>Feature</th><th>Requested by</th><th>Stage</th><th>Attached bugs</th><th>Attached enhancements</th></tr></thead><tbody>
-      ${features.map(f => {
-        const attached = projectItems.filter(i => i.parentId === f.id);
-        const bugs = attached.filter(i => i.type === 'bug');
-        const enh = attached.filter(i => i.type === 'enhancement');
-        const list = arr => arr.length ? arr.map(x => `<div><a href="#/item/${x.id}">${esc(x.title)}</a> ${tag(lifecycleLabel(x.status))}</div>`).join('') : '<span class="muted">None</span>';
-        return `<tr><td><a href="#/item/${f.id}"><b>${esc(f.title)}</b></a></td>
-          <td>${f.source === 'client' ? tag('Client request', 'ok') : '<span class="muted">Team</span>'}</td>
-          <td>${tag(lifecycleLabel(f.status))}</td><td>${list(bugs)}</td><td>${list(enh)}</td></tr>`;
-      }).join('')}</tbody></table></div>`
-    : empty('No features yet. Add the features the client is asking for.');
-  if (!canEdit) return rows;
-  const parents = features.map(f => [f.id, f.title]);
-  return rows + `<div class="grid2">
-    <form class="stack" data-new-feature>
-      <h3>Add a feature the client requested</h3>
-      ${field('Feature', '<input name="title" required maxlength="200" data-voice>')}
-      ${field('What the client asked for', '<textarea name="description" rows="3" maxlength="5000" data-voice></textarea>')}
-      <label class="check"><input type="checkbox" name="requestedByClient" checked> Requested by the client</label>
-      <div class="actions"><button>Add feature</button></div>
-    </form>
-    <form class="stack" data-attach-item>
-      <h3>Attach a bug or an enhancement to a feature</h3>
-      ${field('Type', `<select name="type">${opts([['bug', 'Bug'], ['enhancement', 'Enhancement']])}</select>`)}
-      ${field('Attach to feature', `<select name="parentId" required>${opts(parents, '', parents.length ? 'Choose a feature' : 'Add a feature first')}</select>`)}
-      ${field('Title', '<input name="title" required maxlength="200" data-voice>')}
-      ${field('Severity (bugs only)', `<select name="severity">${opts(SEVERITY.map(s => [s, s]), 'medium')}</select>`)}
-      <div class="actions"><button>Attach</button></div>
-    </form></div>`;
-}
+// ---------- Moving many items through the life cycle at once ----------
+const lifecycleLabel = s => STATUS[s] || s;
 
 // The stage board: tick one or many items, choose the stage, and answer its checklist once for the whole batch.
 function lifecycleBoard(projectItems, lc) {
@@ -2376,20 +2675,21 @@ function lifecycleBoard(projectItems, lc) {
       ${projectItems.map(i => `<tr><td><input type="checkbox" name="moveItem" value="${i.id}"></td>
         <td><a href="#/item/${i.id}">${esc(i.title)}</a></td><td>${esc(i.type)}</td><td>${tag(lifecycleLabel(i.status))}</td></tr>`).join('')}</tbody></table></div>`
     : empty('No features, bugs, enhancements or tasks on this project yet.');
-  return `${rows}
-    ${projectItems.length ? `<form class="stack" data-move>
+  return `<form class="stack" data-move>${rows}
+    ${projectItems.length ? `
       <div class="grid2">${field('Move the ticked items to', `<select name="to" required>${opts(lc.stages.filter(s => s.key !== 'open').map(s => [s.key, s.label]), '', 'Choose a stage')}</select>`,
         'You can move one item, or tick several. Each move goes one stage forward, or back to In development.')}</div>
       ${groups}
       <label class="check"><input type="checkbox" name="confirm"> ${esc(lc.procedureConfirmation)}</label>
-      <div class="actions"><button>Move ticked items</button></div>
-    </form>` : ''}`;
+      ${field('Reason, when sending work back', '<input name="note" maxlength="2000">', 'Needed only when work goes back to In development.')}
+      <div class="actions"><button>Move ticked items</button></div>` : ''}</form>`;
 }
 
-function bindLifecycle(id) {
+function bindLifecycle() {
   const move = $('[data-move]');
-  if (move) {
-    const to = $('select[name="to"]', move);
+  // A project with no work has no move form to bind (the form only has its "to" stage when there is work).
+  const to = move && $('select[name="to"]', move);
+  if (move && to) {
     const showGroup = () => $$('.checklist-group', move).forEach(g => { g.hidden = g.dataset.group !== to.value; });
     to.onchange = showGroup;
     showGroup();
@@ -2401,7 +2701,7 @@ function bindLifecycle(id) {
       if (ids.length === 0) return toast('Tick at least one item to move.');
       try {
         const r = await api('POST', '/api/items/move', {
-          itemIds: ids, to: to.value, answers, confirm: $('input[name="confirm"]', move).checked,
+          itemIds: ids, to: to.value, answers, confirm: $('input[name="confirm"]', move).checked, note: move.elements.note.value,
         });
         toast(`${r.moved} item(s) moved to ${r.to}`);
         await refresh();
@@ -2411,14 +2711,6 @@ function bindLifecycle(id) {
       }
     };
   }
-  onSubmit('[data-new-feature]', async (d, f) => api('POST', '/api/items', {
-    type: 'feature', title: d.title, description: d.description || '', projectId: id,
-    requestedByClient: f.querySelector('[name="requestedByClient"]').checked, assigneeIds: [me.id],
-  }), 'Feature added');
-  onSubmit('[data-attach-item]', async d => api('POST', '/api/items', {
-    type: d.type, title: d.title, projectId: id, parentId: d.parentId, severity: d.type === 'bug' ? d.severity : null,
-    assigneeIds: [me.id],
-  }), 'Attached to the feature');
 }
 
 // ---------- Delivery: product, features, workflow check, test cases, reminders and payments ----------
@@ -2437,25 +2729,17 @@ async function deliveryData(id) {
 
 function productBlock(id, productId, products, canManage) {
   const current = products.find(p => p.id === productId);
-  return `<p>${current ? `Product: <b>${esc(current.name)}</b>` : '<span class="muted">No product chosen yet.</span>'}</p>
+  return `<p>${current ? `API integration: <b>${esc(current.name)}</b>` : '<span class="muted">No API integration chosen yet.</span>'}</p>
     ${canManage ? `<form class="row" data-product-pick>
-      ${field('Product from the product list', `<select name="productId">${opts(products.map(p => [p.id, p.name]), productId || '', 'Choose a product')}</select>`)}
-      <button>Save product</button></form>` : ''}`;
-}
-
-function featureBlock(f) {
-  const t = f.totals;
-  const rows = f.features.length
-    ? `<div class="scroll"><table><thead><tr><th>Feature</th><th>Status</th><th>Bugs open</th><th>Enhancements</th><th>Progress</th></tr></thead><tbody>
-      ${f.features.map(x => `<tr><td><a href="#/item/${x.id}">${esc(x.title)}</a></td><td>${tag(STATUS[x.status] || x.status)}</td>
-        <td>${x.bugsOpen} of ${x.bugs}</td><td>${x.enhancements}</td><td>${bar(x.progress)} ${x.progress}%</td></tr>`).join('')}</tbody></table></div>`
-    : empty('No features recorded yet.');
-  return `<p class="muted">${t.features} features (${t.featuresDone} done) · ${t.enhancements} enhancements (${t.enhancementsDone} done) · ${t.bugsOpen} of ${t.bugs} bugs open</p>${rows}`;
+      ${field('API integration from the list', `<select name="productId">${opts(products.map(p => [p.id, p.name]), productId || '', 'Choose a product')}</select>`)}
+      <button>Save API integration</button></form>` : ''}`;
 }
 
 function workflowBlock(w) {
   return `<p>${w.ready ? tag('Ready to move on', 'ok') : tag('Not ready yet', 'bad')}</p>
-    <ul class="checklist">${w.checks.map(c => `<li class="${c.ok ? 'done' : 'todo'}"><span>${c.ok ? '✓' : '○'}</span> ${esc(c.label)}${c.detail && !c.ok ? ` <span class="muted">· ${esc(c.detail)}</span>` : ''}</li>`).join('')}</ul>`;
+    <ul class="checklist">${w.checks.map(c => c.notApplicable
+      ? `<li class="na"><span aria-hidden="true">–</span> ${esc(c.label)} ${tag('Not applicable', '')} <span class="muted">· ${esc(c.detail)}</span></li>`
+      : `<li class="${c.ok ? 'done' : 'todo'}"><span>${c.ok ? '✓' : '○'}</span> ${esc(c.label)}${c.detail && !c.ok ? ` <span class="muted">· ${esc(c.detail)}</span>` : ''}</li>`).join('')}</ul>`;
 }
 
 async function testBlock(d) {
@@ -2577,13 +2861,13 @@ function bindDelivery(id, d) {
     catch (err) { toast(err.message); }
   });
   $$('[data-del-committee]').forEach(b => b.onclick = async () => {
-    if (!confirm('Remove this person from the committee?')) return;
+    if (!(await askConfirm('Remove this person from the committee?'))) return;
     try { await api('DELETE', `/api/committee/${b.dataset.delCommittee}`); await refresh(); } catch (err) { toast(err.message); }
   });
   onSubmit('[data-add-committee]', async f => api('POST', `/api/projects/${id}/committee`, {
     role: f.role, name: f.name, phone: f.phone || '', email: f.email || '',
   }), 'Added to the committee');
-  onSubmit('[data-product-pick]', async f => api('PATCH', `/api/projects/${id}`, f.productId ? { productId: f.productId } : { clearProduct: true }), 'Product saved');
+  onSubmit('[data-product-pick]', async f => api('PATCH', `/api/projects/${id}`, f.productId ? { productId: f.productId } : { clearProduct: true }), 'API integration saved');
   onSubmit('[data-new-test]', async f => api('POST', `/api/projects/${id}/tests`, { ...f, itemId: f.itemId || null }), 'Test case added');
   $$('[data-result]').forEach(form => form.onsubmit = async e => {
     e.preventDefault();
@@ -2611,7 +2895,7 @@ function bindDelivery(id, d) {
     try { await api('PATCH', `/api/reminders/${b.dataset.toggleReminder}`, { done: b.dataset.done === '1' }); await refresh(); } catch (err) { toast(err.message); }
   });
   $$('[data-del-reminder]').forEach(b => b.onclick = async () => {
-    if (!confirm('Remove this reminder?')) return;
+    if (!(await askConfirm('Remove this reminder?'))) return;
     try { await api('DELETE', `/api/reminders/${b.dataset.delReminder}`); await refresh(); } catch (err) { toast(err.message); }
   });
   onSubmit('[data-new-payment]', async f => api('POST', `/api/projects/${id}/payments`, {
@@ -2621,19 +2905,43 @@ function bindDelivery(id, d) {
     try { await api('POST', `/api/payments/${b.dataset.paid}/paid`, {}); toast('Marked paid'); await refresh(); } catch (err) { toast(err.message); }
   });
   $$('[data-del-payment]').forEach(b => b.onclick = async () => {
-    if (!confirm('Remove this payment from the schedule?')) return;
+    if (!(await askConfirm('Remove this payment from the schedule?'))) return;
     try { await api('DELETE', `/api/payments/${b.dataset.delPayment}`); await refresh(); } catch (err) { toast(err.message); }
   });
 }
 
 // ---------- Dialogs ----------
 // A dialog for adding or editing. It closes on Cancel or Escape, and refreshes the page after a successful save.
-function openModal(title, body, submitLabel, onSubmit) {
+// Styled confirmation in the page, in place of the browser's confirm box. Resolves true only when the person confirms.
+function askConfirm(message, label = 'Remove') {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'modal';
+    d.innerHTML = `<form method="dialog" class="modal-body">
+      <div class="modal-head"><h2>Please confirm</h2></div>
+      <p class="confirm-text">${esc(message)}</p>
+      <div class="actions modal-actions">
+        <button type="button" class="ghost" data-no>Cancel</button>
+        <button type="button" class="bad" data-yes>${esc(label)}</button>
+      </div></form>`;
+    document.body.appendChild(d);
+    let answer = false;
+    $('[data-no]', d).onclick = () => d.close();
+    $('[data-yes]', d).onclick = () => { answer = true; d.close(); };
+    d.addEventListener('close', () => { d.remove(); resolve(answer); });
+    d.showModal();
+    $('[data-no]', d).focus();
+  });
+}
+
+// options.novalidate: the dialog's own checks give the messages, not the browser's tooltips.
+function openModal(title, body, submitLabel, onSubmit, options = {}) {
   const d = document.createElement('dialog');
   d.className = 'modal';
-  d.innerHTML = `<form method="dialog" class="modal-body">
+  d.innerHTML = `<form method="dialog" class="modal-body" ${options.novalidate ? 'novalidate' : ''}>
     <div class="modal-head"><h2>${esc(title)}</h2></div>
     <div class="modal-fields stack">${body}</div>
+    <p class="error modal-error" data-modal-error role="alert"></p>
     <div class="actions modal-actions">
       <button type="button" class="ghost" data-cancel>Cancel</button>
       <button>${esc(submitLabel)}</button>
@@ -2642,14 +2950,21 @@ function openModal(title, body, submitLabel, onSubmit) {
   bindVoice(d);
   $('[data-cancel]', d).onclick = () => d.close();
   d.addEventListener('close', () => d.remove());
+  const submit = $('.modal-actions button[type="submit"], .modal-actions button:not([type]):not([data-cancel])', d);
   $('form', d).onsubmit = async e => {
     e.preventDefault();
+    // Errors stay inside the dialog, so the person can see what to fix while the dialog is open.
+    const shown = $('[data-modal-error]', d);
+    shown.textContent = '';
+    // The button is off while the save runs, so a second click cannot save the same thing twice.
+    if (submit) submit.disabled = true;
     try {
       await onSubmit(Object.fromEntries(new FormData(e.target)), e.target);
       d.close();
       toast('Saved');
       await refresh();
-    } catch (err) { toast(err.message); }
+    } catch (err) { shown.textContent = err.message; }
+    finally { if (submit) submit.disabled = false; }
   };
   d.showModal();
   return d;
@@ -2658,15 +2973,24 @@ function openModal(title, body, submitLabel, onSubmit) {
 const dateField = (name, value = '', label = '') => field(label, `<input type="date" name="${name}" value="${esc(value || '')}">`);
 
 // ---------- Clients: the organisation record ----------
-async function viewClientList() {
+// The Clients list as a table: the same facts as the cards, one client per row.
+function clientTable(list) {
+  return `<div class="scroll"><table class="work-table client-table"><thead><tr><th>Client</th><th>Main contact</th><th>Linked projects</th></tr></thead><tbody>
+    ${list.map(c => `<tr><td><a href="#/client/${c.id}"><b>${esc(c.name)}</b></a></td><td>${c.mainContact ? esc(c.mainContact) : '<span class="muted">Not set</span>'}</td><td>${c.projects} linked project${c.projects === 1 ? '' : 's'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function viewClientList(_, params) {
   const list = (await api('GET', '/api/clients')).clients;
+  const listView = params?.get('view') !== 'cards'; // the list is the default; ?view=cards shows the cards
   app.innerHTML = pageHead('Clients', 'Each client organisation, with its main contact, its contact and escalation list, and the projects it is linked to.') + `
     ${can('projects.manage') ? `<div class="actions page-actions"><button data-add-client>Add a client</button></div>` : ''}
-    <div class="cards">${list.map(c => `<a class="project-card" href="#/client/${c.id}">
+    <div class="tabs view-switch" role="group" aria-label="Choose a view">
+      <a href="#/clients?view=cards" class="${listView ? '' : 'on'}" ${listView ? '' : 'aria-current="true"'}>Cards</a><a href="#/clients" class="${listView ? 'on' : ''}" ${listView ? 'aria-current="true"' : ''}>List</a></div>
+    ${listView ? (list.length ? clientTable(list) : empty('No clients yet. Add the first one.')) : `<div class="cards">${list.map(c => `<a class="project-card" href="#/client/${c.id}">
       <b>${esc(c.name)}</b>
-      <span class="muted">Main contact: ${esc(c.mainContact || '—')}</span>
+      <span class="muted">Main contact: ${c.mainContact ? esc(c.mainContact) : 'Not set'}</span>
       <span>${c.projects} linked project${c.projects === 1 ? '' : 's'}</span>
-    </a>`).join('') || empty('No clients yet. Add the first one.')}</div>`;
+    </a>`).join('') || empty('No clients yet. Add the first one.')}</div>`}`;
   const add = $('[data-add-client]');
   if (add) add.onclick = () => clientModal(null);
 }
@@ -2677,9 +3001,9 @@ function clientModal(existing) {
     ${field('Client name', `<input name="name" required maxlength="160" value="${esc(c.name || '')}">`)}
     <div class="grid2">
       ${field('Main contact (leader)', `<input name="mainContact" maxlength="160" value="${esc(c.mainContact || '')}">`)}
-      ${field('Phone', `<input name="phone" maxlength="40" value="${esc(c.phone || '')}" placeholder="+91 ...">`)}
+      ${field('Phone', `<input name="phone" type="tel" maxlength="40" value="${esc(c.phone || '')}" placeholder="e.g. +91 98765 43210">`, 'Digits, with an optional + and spaces.')}
       ${field('Email', `<input name="email" type="email" maxlength="200" value="${esc(c.email || '')}">`)}
-      ${field('Website', `<input name="website" maxlength="200" value="${esc(c.website || '')}" placeholder="https://">`)}
+      ${field('Website', `<input name="website" type="url" maxlength="200" value="${esc(c.website || '')}" placeholder="e.g. https://www.example.com">`, 'Starts with http:// or https://')}
     </div>
     ${field('What the client does', `<textarea name="about" rows="4" maxlength="5000" data-voice placeholder="Their business, and the basics the team should know">${esc(c.about || '')}</textarea>`)}
     ${field('Portal login (optional)', `<select name="portalUserId">${opts(customers().map(p => [p.id, p.name]), c.portalUserId || '', 'No portal access')}</select>`,
@@ -2693,11 +3017,11 @@ function clientModal(existing) {
     if (existing) return api('PATCH', `/api/clients/${existing.id}`, payload);
     return api('POST', '/api/clients', payload);
   };
-  if (existing) return openModal('Edit client', body, 'Save client', save);
+  if (existing) return openModal('Edit client', body, 'Save client', save, { novalidate: true });
   return openModal('Add a client', body, 'Add client', async d => {
     const created = await save(d);
     location.hash = `#/client/${created.id}`;
-  });
+  }, { novalidate: true });
 }
 
 async function viewClient(id) {
@@ -2707,9 +3031,9 @@ async function viewClient(id) {
   const contactRows = d.contacts.length
     ? `<div class="scroll"><table><thead><tr><th>Escalation</th><th>Name</th><th>Role</th><th>Phone</th><th>Email</th><th></th></tr></thead><tbody>
       ${d.contacts.map(k => `<tr>
-        <td>${k.escalationLevel ? tag(`Level ${k.escalationLevel}`, k.escalationLevel >= 3 ? 'bad' : k.escalationLevel === 2 ? 'sev-medium' : 'ok') : '<span class="muted">Not escalated</span>'}</td>
+        <td>${k.escalationLevel ? tag(`Level ${k.escalationLevel}`, k.escalationLevel >= 3 ? 'bad' : k.escalationLevel === 2 ? 'sev-medium' : 'ok') : '<span class="muted">Not part of the escalation list</span>'}</td>
         <td>${esc(k.name)}</td><td>${esc(k.role || '—')}</td><td>${esc(k.phone || '—')}</td><td>${esc(k.email || '—')}</td>
-        <td>${canManage ? `<button class="link" data-del-contact="${k.id}">remove</button>` : ''}</td></tr>`).join('')}
+        <td>${canManage ? `<button class="ghost small" data-del-contact="${k.id}">Remove</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>
       <p class="muted">Level 1 is called first. Escalate to level 2, then level 3, only when the level below cannot resolve it.</p>`
     : empty('No contacts yet. Add the people the team should call, and their escalation level.');
@@ -2717,18 +3041,19 @@ async function viewClient(id) {
   const projectCards = d.projects.length
     ? d.projects.map(p => `<details class="section" open>
         <summary><span>${esc(p.name)}</span>
-          <small class="muted">${p.startDate ? fmtDate(p.startDate) : '—'} to ${p.endDate ? fmtDate(p.endDate) : '—'}${p.deadline ? ` · deadline ${fmtDate(p.deadline)}` : ''}</small></summary>
+          <small class="muted">${p.startDate || p.endDate ? `${p.startDate ? fmtDate(p.startDate) : '—'} to ${p.endDate ? fmtDate(p.endDate) : '—'}` : 'Period not set'}${p.deadline ? ` · deadline ${fmtDate(p.deadline)}` : ''}</small></summary>
         <div class="section-body">
           <p>${esc(p.shortDescription || 'No short description yet.')}</p>
           ${canManage ? `<div class="actions">
+            ${!p.startDate && !p.endDate ? `<button class="ghost" data-edit-link="${p.projectId}">Set period</button>` : ''}
             <button class="ghost" data-edit-link="${p.projectId}">Edit period and description</button>
             <button class="ghost" data-add-resp="${p.projectId}">Add responsibility</button>
-            <button class="link" data-unlink="${p.projectId}">unlink project</button></div>` : ''}
+            <button class="ghost small" data-unlink="${p.projectId}">Unlink project</button></div>` : ''}
           <h3>Responsibility matrix</h3>
           ${p.responsibilities.length
             ? `<div class="scroll"><table><thead><tr><th>Responsible for</th><th>Team owner</th><th>Client owner</th><th>Notes</th><th></th></tr></thead><tbody>
               ${p.responsibilities.map(r => `<tr><td>${esc(r.area)}</td><td>${esc(r.teamOwner || '—')}</td><td>${esc(r.clientOwner || '—')}</td><td>${esc(r.notes || '—')}</td>
-                <td>${canManage ? `<button class="link" data-del-resp="${r.id}">remove</button>` : ''}</td></tr>`).join('')}
+                <td>${canManage ? `<button class="ghost small" data-del-resp="${r.id}">Remove</button>` : ''}</td></tr>`).join('')}
               </tbody></table></div>`
             : empty('No responsibilities recorded for this project yet.')}
         </div></details>`).join('')
@@ -2737,7 +3062,7 @@ async function viewClient(id) {
   app.innerHTML = `<p><a href="#/clients">← All clients</a></p>
     <header class="page-head"><div class="row between"><h1>${esc(c.name)}</h1>
       ${canManage ? '<div class="actions"><button class="ghost" data-edit-client>Edit client</button></div>' : ''}</div>
-      <p class="muted">Main contact: ${esc(c.mainContact || '—')}</p></header>
+      <p class="muted">Main contact: ${c.mainContact ? esc(c.mainContact) : 'Not set'}</p></header>
     ${collapsible('Client details', `<div class="grid2 details-list">
       ${[['Phone', c.phone], ['Email', c.email], ['Website', c.website]].map(([k, v]) => `<div><span class="lbl">${k}</span><div>${v ? esc(v) : '<span class="muted">—</span>'}</div></div>`).join('')}
       <div class="span-2"><span class="lbl">What they do</span><div class="prose">${esc(c.about) || '<span class="muted">Not described yet.</span>'}</div></div>
@@ -2753,7 +3078,7 @@ async function viewClient(id) {
   const link = $('[data-link-project]');
   if (link) link.onclick = () => linkModal(id, null);
   $$('[data-del-contact]').forEach(b => b.onclick = async () => {
-    if (!confirm('Remove this contact?')) return;
+    if (!(await askConfirm('Remove this contact?'))) return;
     try { await api('DELETE', `/api/clients/${id}/contacts/${b.dataset.delContact}`); await refresh(); } catch (err) { toast(err.message); }
   });
   $$('[data-edit-link]').forEach(b => b.onclick = () => {
@@ -2761,12 +3086,12 @@ async function viewClient(id) {
     linkModal(id, p);
   });
   $$('[data-unlink]').forEach(b => b.onclick = async () => {
-    if (!confirm('Unlink this project from the client? Its responsibilities stay on the project.')) return;
+    if (!(await askConfirm('Unlink this project from the client? Its responsibilities stay on the project.'))) return;
     try { await api('DELETE', `/api/clients/${id}/projects/${b.dataset.unlink}`); await refresh(); } catch (err) { toast(err.message); }
   });
   $$('[data-add-resp]').forEach(b => b.onclick = () => responsibilityModal(b.dataset.addResp));
   $$('[data-del-resp]').forEach(b => b.onclick = async () => {
-    if (!confirm('Remove this responsibility?')) return;
+    if (!(await askConfirm('Remove this responsibility?'))) return;
     try { await api('DELETE', `/api/responsibilities/${b.dataset.delResp}`); await refresh(); } catch (err) { toast(err.message); }
   });
 }
@@ -2795,10 +3120,13 @@ function linkModal(clientId, existing) {
     </div>
     ${field('Short description', `<textarea name="shortDescription" rows="5" maxlength="1000" data-voice placeholder="A few lines on what this project is for the client">${esc(existing?.shortDescription || '')}</textarea>`)}`,
     'Save link',
-    async d => api('POST', `/api/clients/${clientId}/projects`, {
-      projectId: existing ? existing.projectId : d.projectId,
-      startDate: d.startDate || null, endDate: d.endDate || null, shortDescription: d.shortDescription || '',
-    }));
+    async d => {
+      if (d.startDate && d.endDate && d.endDate < d.startDate) throw new Error('The end date must be after the start date.');
+      return api('POST', `/api/clients/${clientId}/projects`, {
+        projectId: existing ? existing.projectId : d.projectId,
+        startDate: d.startDate || null, endDate: d.endDate || null, shortDescription: d.shortDescription || '',
+      });
+    });
 }
 
 // A responsibility on a project: what is covered, the team owner, and the client-side owner.
@@ -2836,7 +3164,10 @@ function documentBlock(doc, projectId) {
       ${field('How it will be done', `<textarea name="approach" rows="5" maxlength="5000" data-voice placeholder="The method, the stages, and who does what">${esc(doc.approach)}</textarea>`)}
       ${field('Business case: why this project is done and what the client needs', `<textarea name="businessCase" rows="5" maxlength="5000" data-voice placeholder="The problem, the value to the business and the outcome the client expects">${esc(doc.businessCase || '')}</textarea>`)}
       ${field('Tech stack: what must be built with', `<textarea name="techStack" rows="3" maxlength="5000" data-voice placeholder="Languages, frameworks, databases, hosting. Name who set the stack.">${esc(doc.techStack || '')}</textarea>`)}
-      ${field('Architecture: for .NET Core code and databases', `<textarea name="architecture" rows="4" maxlength="5000" data-voice placeholder="Solution layout, database design, integrations and hosting">${esc(doc.architecture || '')}</textarea>`)}
+      ${field('Architecture: the .NET Core solution and its databases (saved as text on this project)', `<textarea name="architecture" rows="4" maxlength="5000" data-voice placeholder="Solution layout, database design, integrations and hosting">${esc(doc.architecture || '')}</textarea>`,
+        doc.workflow?.trim()
+          ? 'Data-flow diagram (DFD): recorded. It is in the workflow section below.'
+          : 'Data-flow diagram (DFD): not recorded yet. Describe it in the workflow section below.')}
       ${field('Workflow and data-flow diagram (DFD): the steps the work goes through', `<textarea name="workflow" rows="6" maxlength="5000" data-voice placeholder="Where data enters, how it moves, where it is stored, and who signs at each step">${esc(doc.workflow || '')}</textarea>`)}
       <div class="actions"><button>Save document</button></div>
     </form>
@@ -2868,7 +3199,7 @@ function bindDocument(projectId) {
     try { await api('PATCH', `/api/milestones/${b.dataset.toggleMilestone}`, { status: b.dataset.to }); await refresh(); } catch (err) { toast(err.message); }
   });
   $$('[data-del-milestone]').forEach(b => b.onclick = async () => {
-    if (!confirm('Remove this milestone?')) return;
+    if (!(await askConfirm('Remove this milestone?'))) return;
     try { await api('DELETE', `/api/milestones/${b.dataset.delMilestone}`); await refresh(); } catch (err) { toast(err.message); }
   });
 }
@@ -2897,7 +3228,7 @@ async function viewCustomers() {
   const projectOpts = opts(projects.map(p => [p.id, p.name]), '', 'Choose...');
   const customerOpts = opts(customers().map(c => [c.id, c.name]), '', 'Choose...');
 
-  app.innerHTML = pageHead('Clients', 'Who is responsible for what on the client side, how often we are in touch, and how escalations are going.') + `
+  app.innerHTML = pageHead('Client logins', 'Who is responsible for what on the client side, how often we are in touch, and how escalations are going.') + `
     ${card('Responsibility map', `<div class="scroll"><table><thead><tr><th>Client</th><th>Project</th><th>Responsible for</th><th>Keeps in touch</th>
       ${metrics ? '<th>Contacts (30 days)</th><th>Issues</th><th>First response</th><th>Escalations</th><th>Time to resolve</th>' : ''}</tr></thead>
       <tbody>${mapRows || '<tr><td colspan="9" class="muted">No clients are linked to projects yet.</td></tr>'}</tbody></table></div>
@@ -3003,7 +3334,7 @@ async function viewReports(_, params) {
     body = `<div class="kpis"><div class="kpi"><b>${b.total}</b><span>Raised</span></div><div class="kpi"><b>${b.resolved}</b><span>Fixed</span></div>
       <div class="kpi"><b>${b.open}</b><span>Open</span></div><div class="kpi"><b>${b.meanHoursToFix ?? '—'}</b><span>Mean hours to fix</span></div></div>
       <h3>Open bugs by severity</h3><p>${SEVERITY.map(s => `${tag(s, `sev-${s}`)} ${b.openBySeverity[s] ?? 0}`).join(' &nbsp; ')}</p>
-      <h3>Open critical and high bugs</h3>${bugRows(b.openCritical)}`;
+      <h3>Open critical and high bugs</h3>${workTable(b.openCritical)}`;
   } else if (tab === 'features') {
     const f = await api('GET', '/api/reports/features');
     body = `<div class="scroll"><table><thead><tr><th>Feature</th><th>Project</th><th>Status</th><th>Bugs</th><th>Open</th><th>Fixed</th><th>Progress</th></tr></thead><tbody>
@@ -3017,13 +3348,15 @@ async function viewReports(_, params) {
       </tbody></table></div>`;
   } else if (tab === 'stages') {
     const s = await api('GET', '/api/reports/stages');
-    body = `<div class="scroll"><table><thead><tr><th>Project</th><th>Stage</th><th>Status</th><th>Planned</th><th>Consulted client</th><th>Timing agreed</th><th>Acceptance</th><th>Answered</th></tr></thead><tbody>
+    body = `<p class="muted">The projects are the same as the Dashboard's stage table for your scope.</p>
+      <div class="scroll"><table><thead><tr><th>Project</th><th>Stage</th><th>Status</th><th>Planned</th><th>Consulted client</th><th>Timing agreed</th><th>Acceptance</th><th>Answered</th></tr></thead><tbody>
       ${s.rows.map(r => `<tr><td>${esc(r.project)}</td><td>${esc(r.stage)}</td><td>${tag(STAGE_STATUS[r.status])}</td>
         <td>${fmtDate(r.plannedStart)} – ${fmtDate(r.plannedEnd)}</td><td>${esc(r.consultedCustomer || '—')}</td><td>${esc(r.timingAgreed || '—')}</td>
         <td>${esc(r.acceptance)}</td><td>${bar(r.answeredPct)} ${r.answeredPct}%</td></tr>`).join('')}</tbody></table></div>`;
   } else if (tab === 'customers') {
     const c = await api('GET', '/api/reports/customers');
-    body = `<p class="muted">A client with no contact for more than ${c.cadenceDays} days is marked overdue.</p>
+    body = `<p class="muted">A client with no contact for more than ${c.cadenceDays} days is marked overdue.
+      This report covers clients who have a client login. Clients without a login are listed on the Clients page only.</p>
       <div class="scroll"><table><thead><tr><th>Client</th><th>Project</th><th>Responsible for</th><th>Keeps in touch</th><th>Contacts (30 days)</th><th>Last contact</th><th>Issues raised</th><th>Open</th><th>First response (avg)</th><th>Escalations</th><th>Time to resolve</th><th>Accepted / rejected</th></tr></thead><tbody>
       ${c.rows.map(r => `<tr><td>${esc(r.customer)}</td><td>${esc(r.project)}</td><td>${esc(r.responsibility || '—')}</td><td>${esc(r.contactOwner || '—')}</td>
         <td>${r.contactsLast30Days}</td><td>${r.lastContact ? fmtDate(r.lastContact) : 'never'}${r.contactOverdue ? ' <span class="late">overdue</span>' : ''}</td>
@@ -3060,8 +3393,8 @@ async function viewReports(_, params) {
     $('#exp-att').onclick = () => download(`/api/reports/export/attendance.csv?${range}`, `attendance-${start}-${end}.csv`).catch(e => toast(e.message));
   }
   if (dayTabs) {
-    const dayForm = $('[data-day-form]');
-    dayForm.onsubmit = e => {
+    const dayForm = $('[data-day-form]'); // the Operations tab has no day picker
+    if (dayForm) dayForm.onsubmit = e => {
       e.preventDefault();
       const d = Object.fromEntries(new FormData(dayForm));
       const user = d.user ? `&user=${d.user}` : '';
@@ -3079,7 +3412,7 @@ async function viewReports(_, params) {
   });
 }
 
-// The lead's briefing: the development questions for the previous working day, and today's plan. Filter by person.
+// The lead's briefing: the development questions for yesterday (the calendar day before today), and today's plan. Filter by person.
 async function leadBriefingHtml(day, user) {
   const q = new URLSearchParams({ date: day, ...(user ? { userId: user } : {}) });
   const r = await api('GET', `/api/reports/lead-briefing?${q}`);
@@ -3106,7 +3439,7 @@ async function leadBriefingHtml(day, user) {
 
 // Lists work items. When the rows carry a time (for example, when it was finished), that time is shown too.
 function itemTable(list) {
-  if (!list.length) return empty('Nothing here.');
+  if (!list.length) return empty('Nothing to report.');
   const showAt = list.some(i => i.at);
   return `<div class="scroll"><table><thead><tr><th>Title</th><th>Project</th><th>Assigned to</th><th>Status</th><th>Due</th><th>Tests passed</th>${showAt ? '<th>Finished at</th>' : ''}</tr></thead><tbody>
     ${list.map(i => `<tr><td><a href="#/item/${i.id}">${esc(i.title)}</a></td><td>${esc(i.project)}</td>
@@ -3122,7 +3455,7 @@ function behindList(list) {
     ${p.overdueMilestones.map(m => `<br><span class="muted">Overdue milestone: ${esc(m.title)} (due ${fmtDate(m.dueDate)}${m.owner ? `, owner ${esc(m.owner)}` : ''})</span>`).join('')}</li>`).join('')}</ul>`;
 }
 
-const CONTROL_LABELS = { pass: 'In place', fail: 'Gap', 'not-tracked': 'Not tracked', 'by-design': 'Enforced in code' };
+const CONTROL_LABELS = { pass: 'In place', fail: 'Gap', 'no-data': 'No data yet', 'not-tracked': 'Not tracked', 'by-design': 'Enforced in code' };
 
 function controlList(list) {
   if (!list.length) return empty('No controls to show.');
@@ -3159,7 +3492,10 @@ function bar(pct) { return `<span class="bar small"><i data-w="${Math.max(0, Mat
 
 // ---------- Users and Roles: two separate pages ----------
 async function viewUsers() {
-  const users = (await api('GET', '/api/admin/users')).users;
+  const all = (await api('GET', '/api/admin/users')).users;
+  // Client logins are kept apart from staff, so they do not show in staff lists or the "Reports to" choices.
+  const users = all.filter(u => u.role !== 'customer');
+  const clientLogins = all.filter(u => u.role === 'customer');
   const roles = (await api('GET', '/api/admin/roles')).roles;
   app.innerHTML = pageHead('Users', 'Add people, give each a role, and deactivate someone who leaves. A role decides what a person can do: see Roles.') + `
     ${card('People', `<p class="muted">"Reports to" decides who sees whose work on the dashboard. A supervisor sees their own work and the work of everyone below them.</p>
@@ -3171,6 +3507,11 @@ async function viewUsers() {
         <td><button class="${u.isActive ? 'ok' : 'bad'}" data-active="${u.id}" data-on="${u.isActive ? 1 : 0}" ${u.id === me.id ? 'disabled' : ''}>${u.isActive ? 'Active' : 'Inactive'}</button></td>
         <td><details><summary>reset password</summary><form class="stack" data-reset="${u.id}">${pwField('newPassword')}<div class="actions"><button class="ghost">Set new password</button></div></form></details></td>
       </tr>`).join('')}</tbody></table></div>`)}
+    ${can('cost.view') ? '<section class="card project-cost" data-project-cost><p class="muted">Loading the cost…</p></section>' : ''}
+    ${collapsible(`Client logins (${clientLogins.length})`, clientLogins.length
+      ? `<p class="muted">These people sign in to the client portal. They see only the projects shared with them. Manage client logins on the Clients page.</p>
+         <ul class="plain">${clientLogins.map(u => `<li>${esc(u.name)} <span class="muted">· ${esc(u.username)} · Client</span></li>`).join('')}</ul>`
+      : '<p class="muted">No client logins yet.</p>', false)}
     ${collapsible('Add a person', `<form class="stack" data-user>
       <div class="grid2">
         ${field('Full name', '<input name="name" required maxlength="120">')}
@@ -3205,47 +3546,194 @@ async function viewUsers() {
     };
   });
   onSubmit('[data-user]', async d => { await api('POST', '/api/admin/users', { ...d, supervisorId: d.supervisorId || null }); }, 'Person added');
+  paintProjectCost();
+}
+
+// The super admin's view of cost: each project's planned and spent hours, and the money they came to. Hourly costs are
+// set per person here. Only the cost permission reaches this; nobody else is shown money.
+const costMoney = v => Number(v || 0).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+async function paintProjectCost() {
+  const box = document.querySelector('[data-project-cost]');
+  if (!box || !can('cost.view')) return;
+  try {
+    const c = await api('GET', '/api/admin/project-cost');
+    box.innerHTML = `<div class="row between"><h2>Project cost in money</h2><span class="muted">Total ${costMoney(c.totalCost)}</span></div>
+      <p class="muted">Cost is the hours on each project times each person's hourly cost. Nobody else sees these figures.</p>
+      <div class="scroll"><table><thead><tr><th>Project</th><th class="num">Planned h</th><th class="num">Spent h</th><th>Health</th><th class="num">Cost</th></tr></thead><tbody>
+      ${c.projects.map(p => `<tr><td>${esc(p.name)}</td><td class="num">${p.plannedHours}</td><td class="num">${p.actualHours}</td>
+        <td>${p.status === 'bleeding' ? tag('Bleeding', 'bad') : tag('Healthy', 'ok')}</td><td class="num">${costMoney(p.cost)}</td></tr>`).join('')
+        || '<tr><td colspan="5" class="muted">No projects with hours yet.</td></tr>'}</tbody></table></div>
+      ${can('cost.manage') ? collapsible('Hourly cost of each person', `<div class="scroll"><table><thead><tr><th>Person</th><th class="num">Cost per hour</th></tr></thead><tbody>
+        ${c.rates.map(r => `<tr><td>${esc(r.name)}</td><td class="num"><input type="number" min="0" step="0.01" data-hourly="${r.id}" value="${r.rate}" aria-label="Cost per hour for ${esc(r.name)}"></td></tr>`).join('')}
+        </tbody></table></div>`, false) : ''}`;
+    $$('[data-hourly]', box).forEach(input => input.addEventListener('change', async () => {
+      try {
+        await api('PATCH', `/api/admin/users/${input.dataset.hourly}`, { hourlyCost: Number(input.value) || 0 });
+        toast('Hourly cost saved');
+        await paintProjectCost();
+      } catch (err) { toast(err.message); }
+    }));
+  } catch (err) {
+    box.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+}
+
+// The permissions grouped by module. Each module has an "i" that shows a short brief, and each permission explains itself on hover.
+let permSeq = 0;
+function permissionChecks(catalog, modules, isChecked, disabled) {
+  return `<div class="perm-grid">${modules.map(m => {
+    const perms = catalog.filter(p => p.module === m.name);
+    if (!perms.length) return '';
+    const id = `perm-brief-${++permSeq}`;
+    return `<fieldset class="perm-module"><legend><span>${esc(m.name)}</span>
+        <button type="button" class="icon-btn info" data-info aria-expanded="false" aria-controls="${id}" aria-label="What ${esc(m.name)} covers">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></legend>
+      <p class="perm-brief" id="${id}" hidden>${esc(m.brief)}</p>
+      <div class="perm-list">${perms.map(p => `<label class="check" title="${esc(p.explanation)}"><input type="checkbox" name="permissions" value="${p.key}" ${isChecked(p.key) ? 'checked' : ''} ${disabled ? 'disabled' : ''}> ${esc(p.label)}</label>`).join('')}</div>
+    </fieldset>`;
+  }).join('')}</div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-info]');
+  if (!b) return;
+  const brief = document.getElementById(b.getAttribute('aria-controls'));
+  const open = b.getAttribute('aria-expanded') !== 'true';
+  b.setAttribute('aria-expanded', String(open));
+  if (brief) brief.hidden = !open;
+});
+
+// Starting points for a new role. Each template only ticks boxes; the person can change any of them.
+const ROLE_TEMPLATES = {
+  supervisor: { label: 'Supervisor', keys: ['log.work', 'team.view', 'attendance.manage', 'work.edit', 'tasks.assign', 'hours.update', 'projects.manage', 'stages.answer', 'stages.complete', 'sprints.manage', 'reports.own', 'reports.team', 'reports.management', 'reports.export'] },
+  developer: { label: 'Developer', keys: ['log.work', 'work.edit', 'stages.answer', 'reports.own', 'ops.answer'] },
+  tester: { label: 'Tester', keys: ['log.work', 'work.edit', 'stages.answer', 'reports.own', 'ops.answer'] },
+  'project-manager': { label: 'Project manager', keys: ['log.work', 'team.view', 'work.edit', 'tasks.assign', 'projects.manage', 'stages.answer', 'stages.complete', 'sprints.manage', 'reports.own', 'reports.team', 'reports.management', 'reports.export'] },
+};
+
+// The role grid: one row per area, one column per action, and a Self or All scope per area.
+// A cell with no permission behind it yet is greyed out and cannot be ticked.
+const ACCESS_ACTIONS = [['view', 'View'], ['read', 'Read (add and read)'], ['update', 'Update'], ['delete', 'Delete'], ['export', 'Export']];
+// Only the areas a role uses are shown by default. Hidden rows stay in the page, so saving keeps them.
+function accessGrid(areas, granted, locked, startAll = false, scopes = new Map()) {
+  const head = ACCESS_ACTIONS.map(([, label]) => `<th class="num">${esc(label)}</th>`).join('') + '<th>Records</th>';
+  const rows = areas.map(a => {
+    const have = granted.get(a.key) || [];
+    const inUse = have.length > 0;
+    const cells = ACCESS_ACTIONS.map(([act, label]) => {
+      const spec = a.actions.find(x => x.action === act);
+      if (!spec || !spec.keys.length) return '<td class="num"><span class="muted" title="Not available yet">—</span></td>';
+      return `<td class="num"><input type="checkbox" name="grant" value="${a.key}|${act}" aria-label="${esc(label)}: ${esc(a.label)}" ${have.includes(act) ? 'checked' : ''} ${locked ? 'disabled' : ''}></td>`;
+    }).join('');
+    // Self (own records only) is offered only where the server enforces it. Every other area is always all records.
+    const own = scopes.get(a.key) === 'self';
+    const scopeCell = a.scopes.includes('self')
+      ? `<td><select data-scope-area="${a.key}" aria-label="Records: ${esc(a.label)}" ${locked ? 'disabled' : ''}><option value="all" ${own ? '' : 'selected'}>All records</option><option value="self" ${own ? 'selected' : ''}>Own records only</option></select></td>`
+      : '<td><span class="muted" title="Always all records">All</span></td>';
+    return `<tr data-area-row="${a.key}" data-in-use="${inUse}" ${!startAll && !inUse ? 'hidden' : ''}><td>${esc(a.label)}</td>${cells}${scopeCell}</tr>`;
+  }).join('');
+  const used = areas.filter(a => (granted.get(a.key) || []).length).length;
+  const showing = startAll ? 1 : 0;
+  return `<div class="access-block">
+    <p class="muted small"><span>${used} of ${areas.length} areas in use.</span>
+      <button type="button" class="link" data-toggle-areas data-total="${areas.length}" data-showing="${showing}">${startAll ? 'Show only the areas in use' : `Show all ${areas.length} areas`}</button></p>
+    <div class="scroll"><table class="access-grid"><thead><tr><th>Area</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+  </div>`;
+}
+
+function bindAccessGrids(root) {
+  $$('[data-toggle-areas]', root).forEach(b => {
+    b.onclick = () => {
+      const showing = b.dataset.showing === '1';
+      b.closest('.access-block').querySelectorAll('tr[data-area-row][data-in-use="false"]').forEach(r => { r.hidden = showing; });
+      b.dataset.showing = showing ? '0' : '1';
+      b.textContent = showing ? `Show all ${b.dataset.total} areas` : 'Show only the areas in use';
+    };
+  });
+}
+
+// The role's grid from the server: area -> actions granted, and area -> scope.
+const grantMapOf = access => new Map((access || []).map(g => [g.area, g.granted]));
+const scopeMapOf = access => new Map((access || []).map(g => [g.area, g.scope]));
+
+// Reads the grid back: the actions ticked for each area, and the scope chosen for each area.
+function readAccess(form) {
+  const grants = {}, scopes = {};
+  form.querySelectorAll('input[name="grant"]:checked').forEach(c => {
+    const [area, act] = c.value.split('|');
+    (grants[area] ||= []).push(act);
+  });
+  form.querySelectorAll('select[data-scope-area]').forEach(s => { scopes[s.dataset.scopeArea] = s.value; });
+  return { grants, scopes };
+}
+
+// A template gives permission keys. The grid shows an action as granted when every key it needs is in the template.
+function grantsFromKeys(areas, keys) {
+  const have = new Set(keys);
+  const grants = {};
+  areas.forEach(a => a.actions.forEach(s => { if (s.keys.length && s.keys.every(k => have.has(k))) (grants[a.key] ||= []).push(s.action); }));
+  return grants;
 }
 
 async function viewRoles() {
   const roles = (await api('GET', '/api/admin/roles')).roles;
-  const catalog = (await api('GET', '/api/admin/permissions')).permissions;
-  app.innerHTML = pageHead('Roles', 'A role is a named set of permissions. Change what a role can do here; the Administrator role always keeps everything.') + `
-    ${roles.map(r => `<section class="card">
+  const { areas } = await api('GET', '/api/admin/permissions');
+  app.innerHTML = pageHead('Roles', 'A role is a set of actions on each area: View, Read (add and read), Update, Delete and Export, with Self (own records) or All for each area. Everyone with a role gets exactly what its grid shows. The Administrator role always keeps everything.') + `
+    ${roles.map(r => {
+      const granted = grantMapOf(r.access);
+      const count = [...granted.values()].reduce((n, list) => n + list.length, 0);
+      return `<section class="card">
       <h2>${esc(r.name)} ${r.isBuiltIn ? tag('built in', '') : tag('custom', 'ok')} <small class="muted">${r.users} ${r.users === 1 ? 'person' : 'people'}</small></h2>
       <p class="muted">${esc(r.description)}</p>
       <form class="stack" data-role-form="${r.key}">
-        <div class="checks">${catalog.map(p => `<label class="check" title="${esc(p.explanation)}"><input type="checkbox" name="permissions" value="${p.key}" ${r.permissions.includes(p.key) ? 'checked' : ''} ${r.key === 'admin' ? 'disabled' : ''}> ${esc(p.label)}</label>`).join('')}</div>
-        <div class="row">${r.key === 'admin' ? '<span class="muted">The Administrator role cannot be reduced.</span>' : '<button>Save permissions</button>'}
+        ${collapsible('What this role can do', accessGrid(areas, granted, r.key === 'admin', false, scopeMapOf(r.access)), false, `${count} actions on`)}
+        <div class="row">${r.key === 'admin' ? '<span class="muted">The Administrator role cannot be reduced.</span>' : '<button>Save role</button>'}
           ${!r.isBuiltIn && r.users === 0 ? `<button class="bad" type="button" data-delete-role="${r.key}">Delete role</button>` : ''}</div>
       </form>
-    </section>`).join('')}
+    </section>`;
+    }).join('')}
     ${collapsible('Create a role', `<form class="stack" data-new-role>
       <div class="grid3">
         ${field('Role name', '<input name="name" required maxlength="120" placeholder="e.g. QA lead">')}
         ${field('Short key (letters, digits, dashes)', '<input name="key" required pattern="[a-z0-9-]{3,64}" placeholder="qa-lead">')}
         ${field('What it is for', '<input name="description" maxlength="500">')}
       </div>
-      <div class="checks">${catalog.map(p => `<label class="check" title="${esc(p.explanation)}"><input type="checkbox" name="permissions" value="${p.key}"> ${esc(p.label)}</label>`).join('')}</div>
+      ${field('Start from a template', `<select data-template>${opts([['', 'Start from scratch'], ...Object.entries(ROLE_TEMPLATES).map(([k, t]) => [k, t.label])], '')}</select>`, 'A template fills the grid for that job. You can still change any cell.')}
+      ${collapsible('What this role can do', accessGrid(areas, new Map(), false), false)}
       <div class="actions"><button>Create role</button></div>
     </form>`, false)}`;
 
   bindVoice(app);
+  bindAccessGrids(app);
+  const newRole = $('[data-new-role]');
+  newRole.querySelector('[data-template]').onchange = e => {
+    const t = ROLE_TEMPLATES[e.target.value];
+    if (!t) return;
+    const grants = grantsFromKeys(areas, t.keys);
+    newRole.querySelectorAll('input[name="grant"]').forEach(c => {
+      const [area, act] = c.value.split('|');
+      c.checked = (grants[area] || []).includes(act);
+    });
+    newRole.querySelectorAll('tr[data-area-row]').forEach(r => { if (r.querySelector('input:checked')) r.hidden = false; });
+    const name = newRole.querySelector('input[name="name"]');
+    const key = newRole.querySelector('input[name="key"]');
+    if (!name.value) name.value = t.label;
+    if (!key.value) key.value = e.target.value;
+  };
   $$('[data-role-form]').forEach(f => {
     f.onsubmit = async e => {
       e.preventDefault();
-      try { await api('PATCH', `/api/admin/roles/${f.dataset.roleForm}`, { permissions: checked(f, 'permissions') }); toast('Permissions saved'); await refresh(); }
+      try { await api('PATCH', `/api/admin/roles/${f.dataset.roleForm}`, { access: readAccess(f) }); toast('Role saved'); await refresh(); }
       catch (err) { toast(err.message); }
     };
   });
   $$('[data-delete-role]').forEach(b => {
     b.onclick = async () => {
-      if (!confirm('Delete this role?')) return;
+      if (!(await askConfirm('Delete this role?'))) return;
       try { await api('DELETE', `/api/admin/roles/${b.dataset.deleteRole}`); toast('Role deleted'); await refresh(); } catch (err) { toast(err.message); }
     };
   });
   onSubmit('[data-new-role]', async (d, f) => {
-    await api('POST', '/api/admin/roles', { key: d.key, name: d.name, description: d.description, permissions: checked(f, 'permissions') });
+    await api('POST', '/api/admin/roles', { key: d.key, name: d.name, description: d.description, access: readAccess(f) });
   }, 'Role created');
 }
 
@@ -3257,30 +3745,51 @@ async function viewAudit(_, params) {
   const qs = new URLSearchParams({ from, to });
   if (type) qs.set('entityType', type);
   const events = (await api('GET', `/api/admin/audit?${qs}`)).events;
-
   app.innerHTML = pageHead('Audit trail', 'Every sign-in, change, presentation and export, with who did it and when.') + `
     <section class="card"><form class="row" id="audit-filter">
       ${field('From', `<input type="date" name="from" value="${from}" class="auto">`)}
       ${field('To', `<input type="date" name="to" value="${to}" class="auto">`)}
-      ${field('Type', `<select name="type">${opts([['', 'All'], ['item', 'Tasks and bugs'], ['user', 'Users'], ['project', 'Projects'], ['stage', 'Stages'], ['role', 'Roles'], ['escalation', 'Escalations'], ['export', 'Exports']], type)}</select>`)}
+      ${multiField('type', 'Type', [['item', 'Tasks and bugs'], ['user', 'Users'], ['project', 'Projects'], ['stage', 'Stages'], ['role', 'Roles'], ['escalation', 'Escalations'], ['export', 'Exports']], type, 'All')}
       <button>Show</button></form></section>
     ${card(`${events.length} events`, `<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Type</th><th>Detail</th></tr></thead><tbody>
       ${events.map(e => `<tr><td>${fmtDT(e.at)}</td><td>${esc(personName(e.actorId) || 'System')}</td><td>${esc(e.action)}</td><td>${esc(e.entityType)}</td><td>${esc(e.detail)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No events in this range.</td></tr>'}
       </tbody></table></div>`)}`;
 
   const f = $('#audit-filter');
-  f.onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); location.hash = `#/audit?from=${d.from}&to=${d.to}&type=${d.type}`; };
+  f.onsubmit = e => { e.preventDefault(); const d = readFilterForm(f, ['type']); location.hash = filterAddress('audit', { from: d.from, to: d.to, type: d.type }); };
 }
 
 // ---------- Client portal ----------
-async function viewPortal() {
+// My projects as a table: the same facts as the cards, one project per row.
+// A red tag for a project past its deadline, an amber one for a deadline within the next 7 days.
+function deadlineTag(deadline) {
+  if (!deadline) return '';
+  const n = daysBetween(today(), deadline);
+  if (n < 0) return tag(`${-n} day${n === -1 ? '' : 's'} overdue`, 'bad');
+  if (n <= 7) return tag(n === 0 ? 'Due today' : `Due in ${n} day${n === 1 ? '' : 's'}`, 'warn');
+  return '';
+}
+
+function portalTable(list) {
+  return `<div class="scroll"><table class="work-table portal-table"><thead><tr><th>Project</th><th>Deadline</th><th>Stages complete</th><th>Progress</th><th>Open issues</th></tr></thead><tbody>
+    ${list.map(p => `<tr><td><a href="#/project/${p.id}"><b>${esc(p.name)}</b></a></td>
+      <td>${p.deadline ? `${fmtDate(p.deadline)} ${deadlineTag(p.deadline)}` : '<span class="muted">No deadline set</span>'}</td>
+      <td>${p.stagesDone} of ${p.stagesTotal}</td>
+      <td><span class="bar small"><i data-w="${p.stagesTotal ? Math.round(100 * p.stagesDone / p.stagesTotal) : 0}"></i></span></td>
+      <td>${p.issuesOpen}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function viewPortal(_, params) {
   const list = (await api('GET', '/api/portal/projects')).projects;
+  const listView = params?.get('view') !== 'cards'; // the list is the default; ?view=cards shows the cards
   app.innerHTML = pageHead('My projects', 'Follow your projects, accept each stage, and tell us about problems by typing or speaking.') + `
-    <div class="cards">${list.map(p => `<a class="project-card" href="#/project/${p.id}">
+    <div class="tabs view-switch" role="group" aria-label="Choose a view">
+      <a href="#/portal?view=cards" class="${listView ? '' : 'on'}" ${listView ? '' : 'aria-current="true"'}>Cards</a><a href="#/portal" class="${listView ? 'on' : ''}" ${listView ? 'aria-current="true"' : ''}>List</a></div>
+    ${listView ? (list.length ? portalTable(list) : empty('No projects have been shared with you yet.')) : `<div class="cards">${list.map(p => `<a class="project-card" href="#/project/${p.id}">
       <b>${esc(p.name)}</b>
-      <span class="muted">${p.deadline ? `Deadline ${fmtDate(p.deadline)}` : 'No deadline set'}</span>
+      <span class="muted">${p.deadline ? `Deadline ${fmtDate(p.deadline)}` : 'No deadline set'} ${deadlineTag(p.deadline)}</span>
       <span>Stages ${p.stagesDone} of ${p.stagesTotal} complete · ${p.issuesOpen} open issue(s)</span>
-    </a>`).join('') || empty('No projects have been shared with you yet.')}</div>`;
+    </a>`).join('') || empty('No projects have been shared with you yet.')}</div>`}`;
 }
 
 async function viewPortalProject(id) {
@@ -3359,7 +3868,15 @@ async function viewAccount() {
       <div class="actions"><button>Change password</button></div>
     </form>`)}
     ${card('What I can do', `<ul class="plain">${[...perms].sort().map(p => `<li>${esc(p)}</li>`).join('')}</ul>`)}`;
-  onSubmit('[data-pass]', async d => { await api('POST', '/api/auth/change-password', d); }, 'Password changed');
+  // Changing the password ends every session, this one included, so the next step is a fresh login with the new password.
+  $('[data-pass]').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await api('POST', '/api/auth/change-password', Object.fromEntries(new FormData(e.target)));
+      writeToken(null);
+      showLogin('Your password was changed. Log in with the new password.');
+    } catch (err) { toast(err.message); }
+  };
 }
 
 start();

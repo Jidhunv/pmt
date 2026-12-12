@@ -9,7 +9,7 @@ namespace DailyTracker.Api.Endpoints;
 // Projects: deadline, team and responsibilities, stages with questionnaires, the timeline, and the project report.
 public static class ProjectEndpoints
 {
-    public sealed record ProjectRequest(string? Name, string? Description, string? Deadline, Guid? ProductId, bool? ClearProduct, Guid? ClientId);
+    public sealed record ProjectRequest(string? Name, string? Description, string? Deadline, Guid? ProductId, bool? ClearProduct, Guid? ClientId, decimal? PlannedHours = null);
     public sealed record MemberRequest(Guid? UserId, string? Role, string? Responsibility);
     public sealed record StageRequest(Guid? OwnerId, string? PlannedStart, string? PlannedEnd, string? Status);
     public sealed record AnswerRequest(string? Value);
@@ -29,6 +29,8 @@ public static class ProjectEndpoints
         api.MapGet("/{id:guid}/timeline", Timeline);
         api.MapGet("/{id:guid}/forecast", Forecast);     // when the project will finish, from real staff effort
         api.MapGet("/{id:guid}/report", Report);
+        api.MapGet("/{id:guid}/hours", ProjectHoursHealth);        // planned against spent hours: healthy or bleeding
+        api.MapPatch("/{id:guid}/hours", SetProjectHours);          // pre- and post-implementation hours
 
         app.MapPatch("/api/stages/{id:guid}", UpdateStage).RequireAuthorization();
         app.MapGet("/api/stages/{id:guid}/check", CheckStage).RequireAuthorization();
@@ -52,6 +54,15 @@ public static class ProjectEndpoints
         var items = await db.Items.Where(i => i.ProjectId != null).ToListAsync();
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
+        // The team can filter work by client. A portal login is never told about other clients on its project.
+        var links = me.Role == BuiltInRoles.Customer ? [] : await db.ClientProjects.ToListAsync();
+        var clients = links.Count == 0 ? [] : await db.Clients.ToDictionaryAsync(c => c.Id, c => c.Name);
+
+        // The tech stack is shown under each project for the team. A portal login is not given it.
+        var techStacks = me.Role == BuiltInRoles.Customer
+            ? new Dictionary<Guid, string>()
+            : await db.ProjectDocuments.ToDictionaryAsync(d => d.ProjectId, d => d.TechStack);
+
         return Results.Ok(new
         {
             projects = projects.Select(p =>
@@ -61,6 +72,10 @@ public static class ProjectEndpoints
                 return new
                 {
                     p.Id, p.Name, p.Description, p.Deadline,
+                    techStack = techStacks.GetValueOrDefault(p.Id, ""),
+                    productId = me.Role == BuiltInRoles.Customer ? null : p.ProductId,
+                    clients = links.Where(l => l.ProjectId == p.Id && clients.ContainsKey(l.ClientId))
+                        .Select(l => new { id = l.ClientId, name = clients[l.ClientId] }),
                     daysLeft = p.Deadline is { } d ? d.DayNumber - today.DayNumber : (int?)null,
                     stagesDone = s.Count(x => x.Status == StageStatus.Completed),
                     stagesTotal = s.Count,
@@ -80,6 +95,14 @@ public static class ProjectEndpoints
         if (name.Length is 0 or > 160) return Results.BadRequest(new { error = "Project name is required (up to 160 characters)." });
         if (!Common.TryParseOptionalDate(req.Deadline, out var deadline))
             return Results.BadRequest(new { error = "Deadline must be yyyy-MM-dd." });
+        // Every new project names the product it delivers. (Existing projects without one can still be edited.)
+        if (req.ProductId is null)
+            return Results.BadRequest(new { error = "Choose the product this project delivers." });
+        if (!await db.Products.AnyAsync(x => x.Id == req.ProductId.Value))
+            return Results.BadRequest(new { error = "That product is not on the product list." });
+        // Onboarding: the project manager enters the hours the project is planned for.
+        if (req.PlannedHours is not > 0 or > MaxProjectHours)
+            return Results.BadRequest(new { error = $"Enter the hours this project is planned for (more than 0, up to {MaxProjectHours})." });
 
         var project = new Project
         {
@@ -87,7 +110,8 @@ public static class ProjectEndpoints
             Name = name,
             Description = (req.Description ?? "").Trim(),
             Deadline = deadline,
-            ProductId = req.ProductId is { } prod && await db.Products.AnyAsync(x => x.Id == prod) ? prod : null,
+            ProductId = req.ProductId,
+            PlannedMinutes = (int)Math.Round(req.PlannedHours.Value * 60),
             CreatedAt = DateTimeOffset.UtcNow,
         };
         db.Projects.Add(project);
@@ -115,6 +139,43 @@ public static class ProjectEndpoints
     }
 
     // One project with its team, stages, sprints and customers.
+    // Hours only, never money: anyone who can see the project sees whether it is healthy or bleeding.
+    private static async Task<IResult> ProjectHoursHealth(Guid id, HttpContext ctx, AppDbContext db)
+    {
+        var (me, deny) = await Common.Require(ctx, db, null);
+        if (deny is not null) return deny;
+        if (!await Common.CanSeeProject(db, me!, id)) return Results.NotFound();
+        var health = await ProjectHours.ComputeAsync(db, id, DateTimeOffset.UtcNow);
+        if (health is null) return Results.NotFound();
+        return Results.Ok(new
+        {
+            plannedHours = health.PlannedHours,
+            actualHours = health.ActualHours,
+            percent = health.Percent,
+            remainingHours = Math.Round(health.PlannedHours - health.ActualHours, 2),
+            status = health.Bleeding ? "bleeding" : "healthy",
+        });
+    }
+
+    public const int MaxProjectHours = 10000;
+    public sealed record ProjectHoursRequest(decimal? PlannedHours);
+
+    // The project manager sets the hours the project is planned for.
+    private static async Task<IResult> SetProjectHours(Guid id, ProjectHoursRequest req, HttpContext ctx, AppDbContext db)
+    {
+        var (me, deny) = await Common.Require(ctx, db, Perm.ManageProjects);
+        if (deny is not null) return deny;
+        var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id);
+        if (project is null) return Results.NotFound();
+        if (req.PlannedHours is not > 0 or > MaxProjectHours)
+            return Results.BadRequest(new { error = $"Planned hours must be more than 0 and up to {MaxProjectHours}." });
+
+        project.PlannedMinutes = (int)Math.Round(req.PlannedHours!.Value * 60);
+        Common.Audit(db, ctx, me!.Id, "project.hours", "project", project.Id.ToString(), $"planned {req.PlannedHours:0.##} h");
+        await db.SaveChangesAsync();
+        return await ProjectHoursHealth(id, ctx, db);
+    }
+
     private static async Task<IResult> GetProject(Guid id, HttpContext ctx, AppDbContext db)
     {
         var (me, deny) = await Common.Require(ctx, db, null);
@@ -152,9 +213,12 @@ public static class ProjectEndpoints
         var stageIds = stages.Select(s => s.Id).ToList();
         var answers = await db.StageAnswers.Where(a => stageIds.Contains(a.StageId)).ToListAsync();
 
+        var techStack = await db.ProjectDocuments.Where(d => d.ProjectId == id).Select(d => d.TechStack).FirstOrDefaultAsync() ?? "";
+
         return Results.Ok(new
         {
             project,
+            techStack, // shown under the project name, on the project page
             members = members.Select(m => new
             {
                 m.UserId, m.Role, m.Responsibility,
@@ -331,6 +395,8 @@ public static class ProjectEndpoints
             // A stage cannot start until the one before it is complete, so no step is skipped.
             if (req.Status == StageStatus.InProgress && !await PreviousComplete(db, stage))
                 return Results.BadRequest(new { error = "Complete the previous stage before starting this one." });
+            if (req.Status == StageStatus.InProgress && await TechStackMissing(db, stage))
+                return Results.BadRequest(new { error = TechStackMessage });
 
             if (req.Status == StageStatus.Completed)
             {
@@ -379,7 +445,19 @@ public static class ProjectEndpoints
         var openSevere = await db.Items.CountAsync(i => i.StageId == stage.Id && i.Type == ItemTypes.Bug
             && (i.Severity == "critical" || i.Severity == "high")
             && i.Status != ItemStatus.Fixed && i.Status != ItemStatus.Done);
-        return StageRules.Missing(def, answers, openSevere, StagePrerequisites.For(stage.Key)).ToList();
+        var missing = StageRules.Missing(def, answers, openSevere, StagePrerequisites.For(stage.Key)).ToList();
+        if (await TechStackMissing(db, stage)) missing.Insert(0, TechStackMessage);
+        return missing;
+    }
+
+    private const string TechStackMessage = "Record the tech stack for this project on the project page before development starts.";
+
+    // Development cannot start until the tech stack the project will be built on is written down.
+    private static async Task<bool> TechStackMissing(AppDbContext db, ProjectStage stage)
+    {
+        if (stage.Key != "development") return false;
+        var techStack = await db.ProjectDocuments.Where(d => d.ProjectId == stage.ProjectId).Select(d => d.TechStack).FirstOrDefaultAsync();
+        return string.IsNullOrWhiteSpace(techStack);
     }
 
     private static async Task<IResult> SaveAnswer(Guid id, string key, AnswerRequest req, HttpContext ctx, AppDbContext db)
@@ -411,7 +489,7 @@ public static class ProjectEndpoints
         answer.AnsweredAt = now;
 
         // Answering a question starts the stage if it has not started yet, but only once the stage before it is complete.
-        if (stage.Status == StageStatus.NotStarted && await PreviousComplete(db, stage))
+        if (stage.Status == StageStatus.NotStarted && await PreviousComplete(db, stage) && !await TechStackMissing(db, stage))
         {
             stage.Status = StageStatus.InProgress;
             stage.StartedAt = now;
@@ -496,7 +574,7 @@ public static class ProjectEndpoints
             today = today.ToString("yyyy-MM-dd"),
             status = result.Status,
             slackDays = result.SlackDays,
-            finish = result.Finish.ToString("yyyy-MM-dd"),
+            finish = result.Status == "nothing-to-forecast" ? null : result.Finish.ToString("yyyy-MM-dd"),
             remainingDays = Math.Round(result.RemainingDays, 1),
             team = result.Team,
             workingDaysNeeded = result.WorkingDaysNeeded,

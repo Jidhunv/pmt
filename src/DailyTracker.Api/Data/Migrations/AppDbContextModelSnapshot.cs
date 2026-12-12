@@ -49,6 +49,10 @@ namespace DailyTracker.Api.Data.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<string>("Scopes")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.HasKey("Key");
 
                     b.ToTable("roles", (string)null);
@@ -65,6 +69,10 @@ namespace DailyTracker.Api.Data.Migrations
 
                     b.Property<int>("FailedLogins")
                         .HasColumnType("integer");
+
+                    b.Property<decimal>("HourlyCost")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
@@ -86,6 +94,9 @@ namespace DailyTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("SecurityStamp")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid?>("SupervisorId")
                         .HasColumnType("uuid");
@@ -361,6 +372,25 @@ namespace DailyTracker.Api.Data.Migrations
                     b.ToTable("customer_contacts", (string)null);
                 });
 
+            modelBuilder.Entity("DailyTracker.Api.Data.DayPlan", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId", "Date", "ItemId");
+
+                    b.ToTable("day_plans", (string)null);
+                });
+
             modelBuilder.Entity("DailyTracker.Api.Data.DocumentRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -459,6 +489,112 @@ namespace DailyTracker.Api.Data.Migrations
                     b.HasKey("ItemId", "UserId");
 
                     b.ToTable("item_assignees", (string)null);
+                });
+
+            modelBuilder.Entity("DailyTracker.Api.Data.ItemAttachment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Size")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("UploadedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UploadedBy")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId");
+
+                    b.ToTable("item_attachments", (string)null);
+                });
+
+            modelBuilder.Entity("DailyTracker.Api.Data.ItemChange", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("From")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("To")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId", "At");
+
+                    b.ToTable("item_changes", (string)null);
+                });
+
+            modelBuilder.Entity("DailyTracker.Api.Data.KeyRotation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("Rows")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.ToTable("key_rotations", (string)null);
                 });
 
             modelBuilder.Entity("DailyTracker.Api.Data.LifecycleAnswer", b =>
@@ -690,6 +826,9 @@ namespace DailyTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
+
+                    b.Property<int>("PlannedMinutes")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("ProductId")
                         .HasColumnType("uuid");
@@ -1338,6 +1477,9 @@ namespace DailyTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("BuildsOnId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("BusinessCase")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1359,6 +1501,9 @@ namespace DailyTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("EstimateMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ExpectedResult")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1368,6 +1513,16 @@ namespace DailyTracker.Api.Data.Migrations
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("FixedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("HoldReason")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsAdditional")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("OnHoldSince")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid?>("ParentId")
@@ -1452,8 +1607,17 @@ namespace DailyTracker.Api.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<bool>("AutoClosed")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("CheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("ItemId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("PromptedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1513,6 +1677,15 @@ namespace DailyTracker.Api.Data.Migrations
                     b.HasIndex("ItemId", "At");
 
                     b.ToTable("workflow_events", (string)null);
+                });
+
+            modelBuilder.Entity("DailyTracker.Api.Data.ItemAttachment", b =>
+                {
+                    b.HasOne("DailyTracker.Api.Data.WorkItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

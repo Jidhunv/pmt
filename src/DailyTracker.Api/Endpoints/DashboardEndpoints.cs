@@ -74,7 +74,7 @@ public static class DashboardEndpoints
         var members = await db.ProjectMembers.ToListAsync();
         var stages = await db.Stages.ToListAsync();
 
-        var result = Services.Dashboard.Build(scope, users, items, assignees, projects, members, stages, today);
+        var result = Services.Dashboard.Build(scope, users, items, assignees, projects, members, stages, today, me.Role == BuiltInRoles.Admin);
         var scopedUsers = users.Where(u => scope.Contains(u.Id)).ToList();
 
         return Results.Ok(new
@@ -87,6 +87,7 @@ public static class DashboardEndpoints
             projectStages = result.ProjectStages,
             taskStages = result.TaskStages,
             people = result.People.Where(p => p.UserId != me.Id),
+            everyone = result.Everyone,
             overdue = result.Overdue,
         });
     }

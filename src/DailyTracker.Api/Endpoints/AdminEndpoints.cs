@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using DailyTracker.Api.Config;
 using DailyTracker.Api.Data;
 using DailyTracker.Api.Security;
+using DailyTracker.Api.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace DailyTracker.Api.Endpoints;
@@ -10,9 +11,11 @@ namespace DailyTracker.Api.Endpoints;
 public static class AdminEndpoints
 {
     public sealed record UserRequest(string? Name, string? Username, string? Password, string? Role, Guid? SupervisorId);
-    public sealed record UserUpdateRequest(string? Name, string? Role, bool? IsActive, Guid? SupervisorId, bool? ClearSupervisor);
+    public sealed record UserUpdateRequest(string? Name, string? Role, bool? IsActive, Guid? SupervisorId, bool? ClearSupervisor, decimal? HourlyCost = null);
     public sealed record ResetRequest(string? NewPassword);
-    public sealed record RoleRequest(string? Key, string? Name, string? Description, string[]? Permissions);
+    public sealed record RoleRequest(string? Key, string? Name, string? Description, string[]? Permissions, AccessRequest? Access = null);
+    // The grid: the actions granted for each area, and the scope (self or all) for each area.
+    public sealed record AccessRequest(Dictionary<string, string[]>? Grants, Dictionary<string, string>? Scopes);
 
     // Plain-language labels for the permission picker.
     public static readonly (string Key, string Label, string Explanation)[] PermissionCatalog =
@@ -26,7 +29,9 @@ public static class AdminEndpoints
         (Perm.AnswerStages, "Answer stage questionnaires", "Fill in what was agreed, said and raised at each stage"),
         (Perm.CompleteStages, "Complete stages", "Mark a stage completed once its procedure is met"),
         (Perm.ManageSprints, "Manage sprints", "Sprints, backlog, burndown and retrospectives"),
-        (Perm.ReportTeam, "Team reports", "Staff performance, bug and feature reports, task timelines"),
+        (Perm.ReportOwn, "My performance", "See your own time, efficiency and work, and how it compares with the team average"),
+        (Perm.ReportTeam, "Reports of my team", "See the reports of the people in your reporting line"),
+        (Perm.ReportCompare, "Compare staff and incentives", "See every person side by side with each other and the team average, including incentives"),
         (Perm.ReportManagement, "Management reports", "Management summary and stage reports"),
         (Perm.Export, "Export data", "Download CSV files (contains decrypted content)"),
         (Perm.ManageCosts, "Manage costs and suppliers", "Record project costs with custom categories, and add suppliers"),
@@ -37,11 +42,32 @@ public static class AdminEndpoints
         (Perm.UsePortal, "Client portal", "Use the portal for assigned projects only"),
         (Perm.AnswerOps, "Answer operations checks", "Answer the daily operations, security, backup and DR questions and the standing controls"),
         (Perm.ApproveReleases, "Approve releases", "Approve a production release. Cannot approve a release you requested or are assigned to"),
+        (Perm.ViewCost, "See project cost", "See each project's cost in money: hours times each person's hourly cost, and the cost report. Only the super admin role should have it"),
+        (Perm.ManageCost, "Set hourly costs", "Set each person's hourly cost in Settings. Only the super admin role should have it"),
+        (Perm.SetHours, "Set task hours", "Set or change the planned hours on a task. Only the supervisor role should have it"),
+    ];
+
+    // The modules the permissions are grouped into on the Roles page, each with a short brief for the "i" icon.
+    public static readonly (string Module, string Brief, string[] Keys)[] PermissionModules =
+    [
+        ("My work", "Your own daily log, your performance, and the work you have been given.", [Perm.LogWork, Perm.ReportOwn]),
+        ("Team", "Seeing the people around you: attendance, the team day, and the reports of others.", [Perm.ViewTeam, Perm.ManageAttendance, Perm.ReportTeam, Perm.ReportCompare]),
+        ("Features, bugs and tasks", "Creating and changing features, bugs and tasks, and who they are given to.", [Perm.EditWork, Perm.AssignTasks, Perm.ManageSprints, Perm.SetHours]),
+        ("Projects and stages", "Running projects, their stages and their release approvals.", [Perm.ManageProjects, Perm.AnswerStages, Perm.CompleteStages, Perm.ApproveReleases]),
+        ("Reports and export", "Management summaries, stage reports, and downloading data.", [Perm.ReportManagement, Perm.Export]),
+        ("Clients", "Client records, their metrics, and the client portal.", [Perm.CustomerMetrics, Perm.UsePortal]),
+        ("Money", "Project costs, payments and suppliers, and the cost of each project in money.", [Perm.ManageCosts, Perm.ViewCost, Perm.ManageCost]),
+        ("Operations", "The daily operations, security and backup checks.", [Perm.AnswerOps]),
+        ("Administration", "People, roles, the audit trail and the AI model. Keep these to a few trusted people.", [Perm.ManageUsers, Perm.ManageRoles, Perm.ViewAudit, Perm.ManageAi]),
     ];
 
     public static void MapAdminEndpoints(this WebApplication app)
     {
         var api = app.MapGroup("/api/admin").RequireAuthorization();
+
+        api.MapGet("/project-cost", ProjectCost);
+        api.MapGet("/key-rotation", KeyRotationStatus);
+        api.MapPost("/key-rotation", RunKeyRotation);
 
         api.MapGet("/users", ListUsers);
         api.MapPost("/users", CreateUser);
@@ -57,7 +83,67 @@ public static class AdminEndpoints
         api.MapGet("/audit", ListAudit);
     }
 
+    // ---------- Data key rotation ----------
+
+    // The status of the data key: whether an admin must re-encrypt (never done, 30 days passed, or the key changed).
+    private static async Task<IResult> KeyRotationStatus(HttpContext ctx, AppDbContext db, FieldCipher cipher)
+    {
+        var (_, deny) = await Common.Require(ctx, db, Perm.ManageUsers);
+        if (deny is not null) return deny;
+        var status = await KeyRotationService.CheckAsync(db, cipher, DateTimeOffset.UtcNow);
+        return Results.Ok(new { status.CurrentKeyId, lastAt = status.LastAt, status.LastKeyId, status.Due, status.Reason });
+    }
+
+    // Re-encrypts all stored data under the current key and records the run. Audited with the admin who ran it.
+    private static async Task<IResult> RunKeyRotation(HttpContext ctx, AppDbContext db, FieldCipher cipher)
+    {
+        var (me, deny) = await Common.Require(ctx, db, Perm.ManageUsers);
+        if (deny is not null) return deny;
+        var now = DateTimeOffset.UtcNow;
+        Common.Audit(db, ctx, me!.Id, "keys.reencrypted", "keys", cipher.CurrentKeyId, "all encrypted data re-encrypted under the current data key");
+        var rows = await KeyRotationService.ReEncryptAsync(db, cipher, me.Id, now, ctx.RequestAborted);
+        return Results.Ok(new { rows, keyId = cipher.CurrentKeyId, at = now });
+    }
+
     // ---------- Users ----------
+
+    // The cost of each project in money: hours times each person's hourly cost. Only the cost permission (the super admin) sees it.
+    private static async Task<IResult> ProjectCost(HttpContext ctx, AppDbContext db)
+    {
+        var (_, deny) = await Common.Require(ctx, db, Perm.ViewCost);
+        if (deny is not null) return deny;
+
+        var now = DateTimeOffset.UtcNow;
+        var people = await db.Users.OrderBy(u => u.Name).Select(u => new { u.Id, u.Name, u.HourlyCost }).ToListAsync();
+        var projects = await db.Projects.OrderBy(p => p.Name).Select(p => new { p.Id, p.Name }).ToListAsync();
+        var rows = new List<object>();
+        decimal total = 0;
+        foreach (var p in projects)
+        {
+            var health = await Services.ProjectHours.ComputeAsync(db, p.Id, now);
+            if (health is null) continue;
+            var spent = health.People.Select(x =>
+            {
+                var person = people.FirstOrDefault(u => u.Id == x.UserId);
+                var hours = Math.Round(x.Seconds / 3600m, 2);
+                var rate = person?.HourlyCost ?? 0;
+                return new { name = person?.Name ?? "Removed person", hours, rate, cost = Math.Round(hours * rate, 2) };
+            }).OrderByDescending(x => x.cost).ToList();
+            var cost = spent.Sum(x => x.cost);
+            total += cost;
+            rows.Add(new
+            {
+                id = p.Id, name = p.Name, plannedHours = health.PlannedHours, actualHours = health.ActualHours,
+                status = health.Bleeding ? "bleeding" : "healthy", cost, people = spent,
+            });
+        }
+        return Results.Ok(new
+        {
+            totalCost = total,
+            projects = rows,
+            rates = people.Select(u => new { id = u.Id, name = u.Name, rate = u.HourlyCost }),
+        });
+    }
 
     private static async Task<IResult> ListUsers(HttpContext ctx, AppDbContext db)
     {
@@ -93,6 +179,7 @@ public static class AdminEndpoints
         var error = PasswordPolicy.Validate(req.Password, username);
         if (error is not null) return Results.BadRequest(new { error });
         user.PasswordHash = passwords.Hash(user, req.Password!);
+        user.SecurityStamp = Guid.NewGuid();
 
         db.Users.Add(user);
         Common.Audit(db, ctx, me!.Id, "user.created", "user", user.Id.ToString(), $"role {user.Role}");
@@ -113,6 +200,18 @@ public static class AdminEndpoints
             return Results.BadRequest(new { error = "You cannot change your own role or deactivate your own account." });
 
         var changes = new List<string>();
+        if (req.HourlyCost is { } rate)
+        {
+            // The hourly cost is set only by a role with the cost permission (the super admin). The amount is not put in the audit trail.
+            var (_, costDeny) = await Common.Require(ctx, db, Perm.ManageCost);
+            if (costDeny is not null) return costDeny;
+            if (rate < 0 || rate > 100000) return Results.BadRequest(new { error = "The hourly cost must be between 0 and 100000." });
+            if (rate != user.HourlyCost)
+            {
+                user.HourlyCost = rate;
+                changes.Add("hourly cost");
+            }
+        }
         if (req.ClearSupervisor == true && user.SupervisorId is not null)
         {
             user.SupervisorId = null;
@@ -166,6 +265,7 @@ public static class AdminEndpoints
         if (error is not null) return Results.BadRequest(new { error });
 
         user.PasswordHash = passwords.Hash(user, req.NewPassword!);
+        user.SecurityStamp = Guid.NewGuid();
         user.FailedLogins = 0;
         user.LockedUntil = null;
         Common.Audit(db, ctx, me!.Id, "user.password.reset", "user", id.ToString());
@@ -188,6 +288,7 @@ public static class AdminEndpoints
             {
                 r.Key, r.Name, r.Description, r.IsBuiltIn,
                 permissions = Common.PermissionList(r.Permissions).OrderBy(p => p).ToList(),
+                access = AccessModel.Derive(Common.PermissionList(r.Permissions), r.Scopes).Select(g => new { area = g.Area, granted = g.Granted, scope = g.Scope }),
                 users = counts.FirstOrDefault(c => c.Role == r.Key)?.Count ?? 0,
             }),
         });
@@ -199,7 +300,17 @@ public static class AdminEndpoints
     {
         var (_, deny) = await Common.Require(ctx, db, Perm.ManageRoles);
         if (deny is not null) return deny;
-        return Results.Ok(new { permissions = PermissionCatalog.Select(p => new { p.Key, p.Label, p.Explanation }) });
+        var moduleOf = PermissionModules.SelectMany(m => m.Keys.Select(k => (k, m.Module))).ToDictionary(x => x.k, x => x.Module);
+        return Results.Ok(new
+        {
+            permissions = PermissionCatalog.Select(p => new { p.Key, p.Label, p.Explanation, module = moduleOf.GetValueOrDefault(p.Key, "Other") }),
+            modules = PermissionModules.Select(m => new { name = m.Module, brief = m.Brief }),
+            areas = AccessModel.Areas.Select(a => new
+            {
+                a.Key, a.Label, scopes = a.Scopes,
+                actions = AccessModel.Actions.Select(act => new { action = act, keys = a.Grants.GetValueOrDefault(act) ?? Array.Empty<string>() }),
+            }),
+        });
     }
 
     private static async Task<IResult> CreateRole(RoleRequest req, HttpContext ctx, AppDbContext db)
@@ -213,15 +324,26 @@ public static class AdminEndpoints
         if (name.Length is 0 or > 120) return Results.BadRequest(new { error = "Role name is required." });
         if (await db.Roles.AnyAsync(r => r.Key == key)) return Results.Conflict(new { error = "That role already exists." });
 
-        var permissions = ValidPermissions(req.Permissions);
-        if (permissions is null) return Results.BadRequest(new { error = "One of the permissions is not recognised." });
+        string permissionText, scopeText;
+        if (req.Access is not null)
+        {
+            try { (permissionText, scopeText) = AccessModel.Compile(req.Access.Grants ?? new(), req.Access.Scopes ?? new()); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        }
+        else
+        {
+            var permissions = ValidPermissions(req.Permissions);
+            if (permissions is null) return Results.BadRequest(new { error = "One of the permissions is not recognised." });
+            permissionText = string.Join(',', permissions);
+            scopeText = "";
+        }
 
         db.Roles.Add(new AppRole
         {
             Key = key, Name = name, Description = (req.Description ?? "").Trim(),
-            Permissions = string.Join(',', permissions), IsBuiltIn = false, CreatedAt = DateTimeOffset.UtcNow,
+            Permissions = permissionText, Scopes = scopeText, IsBuiltIn = false, CreatedAt = DateTimeOffset.UtcNow,
         });
-        Common.Audit(db, ctx, me!.Id, "role.created", "role", key, string.Join(",", permissions));
+        Common.Audit(db, ctx, me!.Id, "role.created", "role", key, permissionText);
         await db.SaveChangesAsync();
         return Results.Created((string?)null, new { key });
     }
@@ -238,7 +360,15 @@ public static class AdminEndpoints
         if (req.Description is not null) role.Description = req.Description.Trim();
 
         // The Administrator role always keeps every permission, so the system can always be managed.
-        if (req.Permissions is not null && key != BuiltInRoles.Admin)
+        if (req.Access is not null && key != BuiltInRoles.Admin)
+        {
+            try
+            {
+                (role.Permissions, role.Scopes) = AccessModel.Compile(req.Access.Grants ?? new(), req.Access.Scopes ?? new());
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        }
+        else if (req.Permissions is not null && key != BuiltInRoles.Admin)
         {
             var permissions = ValidPermissions(req.Permissions);
             if (permissions is null) return Results.BadRequest(new { error = "One of the permissions is not recognised." });
@@ -290,7 +420,8 @@ public static class AdminEndpoints
             new(TimeZoneInfo.ConvertTimeToUtc(d.ToDateTime(TimeOnly.MinValue), zone), TimeSpan.Zero);
 
         var query = db.Audit.AsQueryable();
-        if (!string.IsNullOrEmpty(entityType)) query = query.Where(a => a.EntityType == entityType);
+        var entityTypes = WorkEndpoints.SplitList(entityType);
+        if (entityTypes.Count > 0) query = query.Where(a => entityTypes.Contains(a.EntityType));
         if (!string.IsNullOrEmpty(entityId)) query = query.Where(a => a.EntityId == entityId);
         if (from is { } f)
         {

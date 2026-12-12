@@ -56,11 +56,21 @@ what their role allows. There are four built-in roles:
 |---|---|
 | Administrator | Everything, including users and roles. Always keeps every permission. |
 | Manager | Runs projects, completes stages, sees management reports and the audit trail. Cannot manage users or roles. |
-| Team member | Logs their own work, works on tasks and bugs, sees team reports. |
+| Team member | Logs their own work, works on tasks and bugs, sees team reports. Cannot set task hours or create features. |
 | Client | Uses the client portal for the projects they were given. Nothing internal. |
 
-Admins can create more roles on the **Roles** page and choose each permission with a tick box. **Users** is a separate
-page for people: create them, change their role, deactivate them, or reset their password.
+Admins create more roles on the **Roles** page. Each role is a grid: one row per area (for example Work, Projects or
+Reports) and one column per action: **View** (see what is already there), **Read** (add and read), **Update**,
+**Delete** and **Export**. Areas that a role does not use are hidden, and **Show all areas** reveals them. The
+Administrator role always keeps everything. **Users** is a separate page for people: create them, assign one role,
+deactivate them, or reset their password.
+
+**Hours on tasks.** Only the supervisor (the `hours.update` permission) sets the hours on a task. A project manager can
+also set hours on features and enhancements. Everyone else creates tasks without hours, and the field is locked for them.
+
+**Scope (own or all records).** For the **Work** and **Team** areas a role can be set to *Own records only*. That person
+then sees and changes only the items they created, reported, are assigned to, or logged time or changes on, and on
+Team day only their own row. Every other area is always all records. The Administrator is never narrowed.
 
 ## Dashboard and reporting line
 
@@ -208,10 +218,10 @@ saved and every problem is listed. Business case is required for stories, enhanc
 The **AI models** page (Admin, needs `ai.manage`) chooses the one language model the whole app uses. The choices are:
 
 - **Ollama (on this machine)**: stays on this network.
-- **OpenAI GPT**, **Anthropic Claude**, **Google Gemini**: cloud services; they need a key.
+- **OpenAI GPT**, **Anthropic Claude**, **Google Gemini**, **OpenRouter** (one key for many models): cloud services; they need a key.
 - **IFM (OpenAI-compatible endpoint)**: enter its address. It is treated as cloud unless the address is on this network.
 
-For each choice you set the model name and the address. Keys are encrypted before they are stored and are never shown again; a key is replaced or removed from the same page. **Cloud use is off by default.** While it is off, a cloud model is never called and the writing assistant keeps the original text. Turning it on is a deliberate choice, recorded in the audit trail. Ollama models named "...-cloud" count as cloud even on this machine.
+For each choice you set the model name and the address. Keys are encrypted before they are stored and are never shown again; the page shows only the last four characters and the date set. A key is replaced or removed from the same page, and a key older than 90 days is flagged for rotation. **Cloud use is off by default.** While it is off, a cloud model is never called and the writing assistant keeps the original text. Turning it on is a deliberate choice, recorded in the audit trail. Ollama models named "...-cloud" count as cloud even on this machine.
 
 "Test the active model" sends one fixed word, not client text, and reports whether the model replied. Save before testing.
 

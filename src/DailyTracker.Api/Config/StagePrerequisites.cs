@@ -20,9 +20,14 @@ public static class StagePrerequisites
             new("plan-email", "Plan and timeline emailed to the client", "email", "Record the recipient and the date sent."),
             new("plan-approval", "Client approval of the plan received", "approval", "Record the name of the approver and the date."),
         ],
+        // Developer checklist before the work is handed on. The tech stack is also required before development starts (see MissingFor).
         ["development"] =
         [
             new("self-verification", "Developer verified the work against the requirements", "verification", "Record who verified it and the date."),
+            new("no-hardcoding", "No hardcoded values left in the code (passwords, keys, addresses, IDs or environment settings)", "verification",
+                "Settings come from configuration or the environment, not from the source. Record who checked and the date."),
+            new("mistakes-reviewed", "Mistakes reviewed: error handling, input checks, and a code review by someone else", "verification",
+                "Record who reviewed the code and the date, and what was fixed."),
         ],
         ["internal-testing"] =
         [
@@ -45,6 +50,8 @@ public static class StagePrerequisites
         ],
         ["hypercare"] =
         [
+            new("lessons-recorded", "Lessons learned recorded: what went well, what went wrong, what changes next time", "verification",
+                "Record who wrote them and the date."),
             new("closure-email", "Closure notice emailed to the client", "email", "Record the recipient and the date sent."),
             new("closure-approval", "Client confirms closure", "approval", "Record the name of the approver and the date."),
         ],

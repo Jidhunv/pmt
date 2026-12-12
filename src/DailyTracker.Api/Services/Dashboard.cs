@@ -16,12 +16,26 @@ public sealed record DashboardResult(
     IReadOnlyList<StageCountRow> ProjectStages,
     IReadOnlyList<TaskStatusRow> TaskStages,
     IReadOnlyList<PersonRow> People,
+    PersonRow Everyone,
     int Overdue);
 
 public static class Dashboard
 {
     // The people this person may see: themselves and everyone below them in the reporting line.
     // An admin sees everyone. Cycles in the data are cut so a bad link cannot loop forever.
+    // The projects the dashboard counts for a scope: those with someone in scope as a member, or with work assigned
+    // to someone in scope. The stage report uses the same rule, so the two show the same projects.
+    // A super admin sees every project on the Projects page, so for them (everyProject) the stage counts cover all of them.
+    public static HashSet<Guid> VisibleProjectIds(HashSet<Guid> scope, IReadOnlyList<WorkItem> items,
+        IReadOnlyList<ItemAssignee> assignees, IReadOnlyList<ProjectMember> members, IReadOnlyList<Project> projects, bool everyProject = false)
+    {
+        if (everyProject) return projects.Select(p => p.Id).ToHashSet();
+        var myItemIds = assignees.Where(a => scope.Contains(a.UserId)).Select(a => a.ItemId).ToHashSet();
+        return members.Where(m => scope.Contains(m.UserId)).Select(m => m.ProjectId)
+            .Concat(items.Where(i => myItemIds.Contains(i.Id) && i.ProjectId != null).Select(i => i.ProjectId!.Value))
+            .ToHashSet();
+    }
+
     public static HashSet<Guid> Scope(Guid me, bool isAdmin, IReadOnlyList<AppUser> users)
     {
         if (isAdmin) return users.Select(u => u.Id).ToHashSet();
@@ -63,7 +77,8 @@ public static class Dashboard
         IReadOnlyList<Project> projects,
         IReadOnlyList<ProjectMember> members,
         IReadOnlyList<ProjectStage> stages,
-        DateOnly today)
+        DateOnly today,
+        bool everyProject = false)
     {
         // Work I can see: items with at least one assignee in my scope.
         var myItemIds = assignees.Where(a => scope.Contains(a.UserId)).Select(a => a.ItemId).ToHashSet();
@@ -85,17 +100,34 @@ public static class Dashboard
         var features = myItems.Where(i => i.Type == ItemTypes.Feature);
 
         // Projects I can see: ones where someone in my scope is a member, or where I have assigned work.
-        var myProjectIds = members.Where(m => scope.Contains(m.UserId)).Select(m => m.ProjectId)
-            .Concat(myItems.Where(i => i.ProjectId != null).Select(i => i.ProjectId!.Value))
-            .ToHashSet();
+        var myProjectIds = everyProject
+            ? projects.Select(p => p.Id).ToHashSet()
+            : members.Where(m => scope.Contains(m.UserId)).Select(m => m.ProjectId)
+                .Concat(myItems.Where(i => i.ProjectId != null).Select(i => i.ProjectId!.Value))
+                .ToHashSet();
         var myProjects = projects.Where(p => myProjectIds.Contains(p.Id)).ToList();
         var myStages = stages.Where(s => myProjectIds.Contains(s.ProjectId)).ToList();
 
+        // Stage view: every template stage of each visible project, counted by its status.
+        // A project with no stored row for a stage counts that stage as not started, so the grid is always projects x stages.
+        var storedStatus = myStages.GroupBy(s => (s.ProjectId, s.Key)).ToDictionary(g => g.Key, g => g.First().Status);
+        string StatusOf(Guid projectId, string key) =>
+            storedStatus.TryGetValue((projectId, key), out var status) ? status : StageStatus.NotStarted;
+
+        var projectStages = StageTemplates.Stages.Select(def =>
+        {
+            var statuses = myProjects.Select(p => StatusOf(p.Id, def.Key)).ToList();
+            return new StageCountRow(def.Name,
+                statuses.Count(s => s == StageStatus.NotStarted),
+                statuses.Count(s => s == StageStatus.InProgress),
+                statuses.Count(s => s == StageStatus.Completed));
+        }).ToList();
+
         // Projects are measured by their stages: a project is achieved one completed stage at a time.
-        var projectRow = new KindRow("project", "Project stages",
-            myStages.Count(s => s.Status == StageStatus.Completed),
-            myStages.Count(s => s.Status != StageStatus.Completed),
-            myStages.Count == 0 ? 0 : Math.Round(100.0 * myStages.Count(s => s.Status == StageStatus.Completed) / myStages.Count, 1));
+        var stageDone = projectStages.Sum(r => r.Completed);
+        var stageTotal = projectStages.Sum(r => r.NotStarted + r.InProgress + r.Completed);
+        var projectRow = new KindRow("project", "Project stages", stageDone, stageTotal - stageDone,
+            stageTotal == 0 ? 0 : Math.Round(100.0 * stageDone / stageTotal, 1));
 
         var achievement = new List<KindRow>
         {
@@ -105,25 +137,16 @@ public static class Dashboard
             projectRow,
         };
 
-        // Stage view: every stage of each visible project, counted by its status.
-        var stageNames = StageTemplates.Stages;
-        var projectStages = stageNames.Select(def =>
-        {
-            var rows = myStages.Where(s => s.Key == def.Key).ToList();
-            return new StageCountRow(def.Name,
-                rows.Count(s => s.Status == StageStatus.NotStarted),
-                rows.Count(s => s.Status == StageStatus.InProgress),
-                rows.Count(s => s.Status == StageStatus.Completed));
-        }).ToList();
-
         // Task stage view: how many tasks are in each status.
         var taskStages = ItemStatus.All.Select(status => new TaskStatusRow(status,
             status switch
             {
-                ItemStatus.Open => "Open",
+                ItemStatus.Open => "Requested, not started",
                 ItemStatus.InProgress => "In progress",
-                ItemStatus.Fixed => "Finished, awaiting checks",
-                _ => "Done",
+                ItemStatus.ReadyForTest => "Waiting for a tester (sandbox)",
+                ItemStatus.InTest => "Being tested",
+                ItemStatus.Fixed => "Delivered, awaiting client acceptance",
+                _ => "Accepted (done)",
             },
             tasks.Count(t => t.Status == status))).ToList();
 
@@ -144,6 +167,14 @@ public static class Dashboard
             .OrderBy(p => p.Name)
             .ToList();
 
-        return new DashboardResult(achievement, projectStages, taskStages, people, myItems.Count(Overdue));
+        // Everyone in view, each item counted once. The overdue total in the header comes from the same count,
+        // so the team table can show it as its footer and the two numbers always agree.
+        var everyone = new PersonRow(Guid.Empty, "Everyone in view (each item counted once)",
+            myItems.Count(i => i.Type == ItemTypes.Task && !Resolved(i)),
+            myItems.Count(i => i.Type == ItemTypes.Bug && !Resolved(i)),
+            myItems.Count(i => i.Type == ItemTypes.Feature && !Resolved(i)),
+            myItems.Count(Overdue));
+
+        return new DashboardResult(achievement, projectStages, taskStages, people, everyone, myItems.Count(Overdue));
     }
 }

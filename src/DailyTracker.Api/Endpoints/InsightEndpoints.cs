@@ -16,10 +16,11 @@ public static class InsightEndpoints
         api.MapGet("/insights", Analytics); // reports.team, scoped
     }
 
-    private static async Task<List<AppUser>> PeopleInView(AppDbContext db, AppUser me)
+    internal static async Task<List<AppUser>> PeopleInView(AppDbContext db, AppUser me)
     {
         var users = await db.Users.ToListAsync();
-        var everyone = await Common.HasPermission(db, me, Perm.ReportManagement);
+        // Managers, and anyone who can compare staff, see everyone. Others see their reporting line.
+        var everyone = await Common.HasPermission(db, me, Perm.ReportManagement) || await Common.HasPermission(db, me, Perm.ReportCompare);
         var scope = Dashboard.Scope(me.Id, everyone, users);
         return users.Where(u => scope.Contains(u.Id) && u.IsActive && u.Role != BuiltInRoles.Customer).OrderBy(u => u.Name).ToList();
     }
@@ -29,13 +30,17 @@ public static class InsightEndpoints
     // scope: "self" (only the viewer), "team" (the reporting line, the default), or "all" (everyone, managers only).
     private static async Task<IResult> Morning(string? date, string? from, string? to, string? userId, string? scope, HttpContext ctx, AppDbContext db, AttendanceRules rules)
     {
-        var (me, deny) = await Common.Require(ctx, db, Perm.ReportTeam);
+        var (me, deny) = await Common.Require(ctx, db, null);
         if (deny is not null) return deny;
+        var canSeeOthers = await Common.HasPermission(db, me!, Perm.ReportTeam) || await Common.HasPermission(db, me!, Perm.ReportCompare);
+        if (!canSeeOthers && !await Common.HasPermission(db, me!, Perm.ReportOwn))
+            return Results.Json(new { error = "Your role does not allow this." }, statusCode: 403);
 
         var today = Common.Today(rules);
-        var filter = Guid.TryParse(userId, out var uid) ? uid : (Guid?)null;
+        var filter = ParsePeople(userId);
         var canSeeAll = await Common.HasPermission(db, me!, Perm.ReportManagement);
-        var pool = scope switch
+        // Someone who only has their own performance sees only themselves, whatever they ask for.
+        var pool = !canSeeOthers ? MorningScope.Self : scope switch
         {
             "self" => MorningScope.Self,
             "all" when canSeeAll => MorningScope.All,
@@ -57,7 +62,15 @@ public static class InsightEndpoints
     private enum MorningScope { Self, Team, All }
 
     // One day's morning report for the chosen scope, optionally narrowed to one person.
-    private static async Task<object> MorningDay(AppDbContext db, AppUser me, DateOnly day, Guid? filter, MorningScope pool, DateOnly today, AttendanceRules rules)
+    // A comma-separated list of people. Empty or missing means everyone in the view.
+    internal static HashSet<Guid>? ParsePeople(string? csv)
+    {
+        var ids = (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => Guid.TryParse(s, out var g) ? g : (Guid?)null).Where(g => g is not null).Select(g => g!.Value).ToHashSet();
+        return ids.Count == 0 ? null : ids;
+    }
+
+    private static async Task<object> MorningDay(AppDbContext db, AppUser me, DateOnly day, HashSet<Guid>? filter, MorningScope pool, DateOnly today, AttendanceRules rules)
     {
         var inScope = pool switch
         {
@@ -65,7 +78,7 @@ public static class InsightEndpoints
             MorningScope.All => await db.Users.Where(u => u.IsActive && u.Role != BuiltInRoles.Customer).OrderBy(u => u.Name).ToListAsync(),
             _ => await PeopleInView(db, me),
         };
-        var people = inScope.Where(p => filter is null || p.Id == filter).ToList();
+        var people = inScope.Where(p => filter is null || filter.Contains(p.Id)).ToList();
         var ids = people.Select(p => p.Id).ToList();
 
         var sessions = await db.Attendance.Where(a => a.Date == day && ids.Contains(a.UserId)).ToListAsync();
@@ -132,7 +145,7 @@ public static class InsightEndpoints
         };
     }
 
-    private static async Task<IResult> Analytics(string? from, string? to, Guid? userId, HttpContext ctx, AppDbContext db, AttendanceRules rules)
+    private static async Task<IResult> Analytics(string? from, string? to, string? userId, HttpContext ctx, AppDbContext db, AttendanceRules rules)
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.ReportTeam);
         if (deny is not null) return deny;
@@ -145,9 +158,9 @@ public static class InsightEndpoints
 
         var everyoneInView = await PeopleInView(db, me!);
         var people = everyoneInView;
-        if (userId is { } chosen)
+        if (ParsePeople(userId) is { } chosen)
         {
-            people = everyoneInView.Where(u => u.Id == chosen).ToList();
+            people = everyoneInView.Where(u => chosen.Contains(u.Id)).ToList();
             if (people.Count == 0) return Results.NotFound();
         }
         var ids = people.Select(p => p.Id).ToList();

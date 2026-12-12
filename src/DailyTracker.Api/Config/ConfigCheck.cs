@@ -9,7 +9,7 @@ public static class ConfigCheck
     private static readonly string[] PlainSettings =
         ["DT_DB_HOST", "DT_DB_PORT", "DT_DB_NAME", "DT_DB_USER", "DT_DB_SSLMODE", "DT_TIMEZONE", "DT_LATE_AFTER", "DT_ADMIN_USERNAME"];
 
-    private static readonly string[] SecretSettings = ["DT_DB_PASSWORD", "DT_DATA_KEY", "DT_JWT_KEY", "DT_ADMIN_PASSWORD"];
+    private static readonly string[] SecretSettings = ["DT_DB_PASSWORD", "DT_DATA_KEY", "DT_DATA_KEY_PREVIOUS", "DT_ID_KEY", "DT_JWT_KEY", "DT_ADMIN_PASSWORD"];
 
     public static async Task<int> RunAsync(EnvLoadResult env)
     {

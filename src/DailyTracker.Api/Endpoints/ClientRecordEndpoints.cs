@@ -62,6 +62,22 @@ public static class ClientRecordEndpoints
 
     private static bool ValidEmail(string v) => v.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(v, @"^[^@\s]+@[^@\s]+\.[^@\s]+$");
 
+    // A phone number: optional leading +, digits with spaces, brackets, dashes or dots, and 7 to 15 digits in all.
+    private static bool ValidPhone(string v)
+    {
+        if (v.Length == 0) return true;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(v, @"^\+?[0-9 ()\-.]+$")) return false;
+        var digits = v.Count(char.IsDigit);
+        return digits is >= 7 and <= 15;
+    }
+
+    // A website: an absolute http or https address with a dotted host name.
+    private static bool ValidWebsite(string v) =>
+        v.Length == 0 || (Uri.TryCreate(v, UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https") && u.Host.Contains('.'));
+
+    private const string PhoneMessage = "That phone number does not look right. Use 7 to 15 digits, with an optional + at the start.";
+    private const string WebsiteMessage = "The website must start with https:// (or http://) and include the domain, for example https://example.com.";
+
     private static async Task<IResult> ListClients(HttpContext ctx, AppDbContext db)
     {
         var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
@@ -90,8 +106,10 @@ public static class ClientRecordEndpoints
         if (!ValidEmail(email)) return Results.BadRequest(new { error = "That email address does not look right." });
         var phone = Clean(req.Phone, 40, "Phone", out var e2);
         if (e2 is not null) return Results.BadRequest(new { error = e2 });
+        if (!ValidPhone(phone)) return Results.BadRequest(new { error = PhoneMessage });
         var website = Clean(req.Website, 200, "Website", out var e3);
         if (e3 is not null) return Results.BadRequest(new { error = e3 });
+        if (!ValidWebsite(website)) return Results.BadRequest(new { error = WebsiteMessage });
         var about = Clean(req.About, MaxLong, "About", out var e4);
         if (e4 is not null) return Results.BadRequest(new { error = e4 });
         var main = Clean(req.MainContact, 160, "Main contact", out var e5);
@@ -172,14 +190,26 @@ public static class ClientRecordEndpoints
             if (name.Length is 0 or > 160) return Results.BadRequest(new { error = "Client name is required." });
             client.Name = name;
         }
-        if (req.Phone is not null) client.Phone = Clean(req.Phone, 40, "Phone", out var p);
+        if (req.Phone is not null)
+        {
+            var phone = Clean(req.Phone, 40, "Phone", out var p);
+            if (p is not null) return Results.BadRequest(new { error = p });
+            if (!ValidPhone(phone)) return Results.BadRequest(new { error = PhoneMessage });
+            client.Phone = phone;
+        }
         if (req.Email is not null)
         {
             var email = Clean(req.Email, 200, "Email", out _);
             if (!ValidEmail(email)) return Results.BadRequest(new { error = "That email address does not look right." });
             client.Email = email;
         }
-        if (req.Website is not null) client.Website = Clean(req.Website, 200, "Website", out _);
+        if (req.Website is not null)
+        {
+            var website = Clean(req.Website, 200, "Website", out var w);
+            if (w is not null) return Results.BadRequest(new { error = w });
+            if (!ValidWebsite(website)) return Results.BadRequest(new { error = WebsiteMessage });
+            client.Website = website;
+        }
         if (req.About is not null)
         {
             var about = Clean(req.About, MaxLong, "About", out var e);
@@ -227,11 +257,15 @@ public static class ClientRecordEndpoints
         if (req.EscalationLevel is { } lvl && (lvl < 1 || lvl > 3))
             return Results.BadRequest(new { error = "Escalation level must be 1, 2 or 3." });
 
+        var contactPhone = Clean(req.Phone, 40, "Phone", out var cp);
+        if (cp is not null) return Results.BadRequest(new { error = cp });
+        if (!ValidPhone(contactPhone)) return Results.BadRequest(new { error = PhoneMessage });
+
         var contact = new ClientContact
         {
             Id = Guid.NewGuid(), ClientId = id, Name = name,
             Role = Clean(req.Role, 120, "Role", out _),
-            Phone = Clean(req.Phone, 40, "Phone", out _),
+            Phone = contactPhone,
             Email = email,
             EscalationLevel = req.EscalationLevel,
         };

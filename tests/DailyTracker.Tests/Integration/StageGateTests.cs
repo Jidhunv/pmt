@@ -23,7 +23,7 @@ public class StageGateTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task StageCannotCompleteUntilItsPrerequisitesAreRecorded()
     {
         using var admin = await AdminAsync();
-        var project = await admin.PostAsJsonAsync("/api/projects", new { name = "Gate " + Guid.NewGuid().ToString("N")[..6] });
+        var project = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Gate " + Guid.NewGuid().ToString("N")[..6] });
         var projectId = JsonDocument.Parse(await project.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
         var stages = Stages(await (await admin.GetAsync($"/api/projects/{projectId}")).Content.ReadAsStringAsync());
         var first = stages[0].GetProperty("id").GetString()!;
@@ -50,7 +50,7 @@ public class StageGateTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task LaterStageCannotStartBeforeTheEarlierOne()
     {
         using var admin = await AdminAsync();
-        var project = await admin.PostAsJsonAsync("/api/projects", new { name = "Order " + Guid.NewGuid().ToString("N")[..6] });
+        var project = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Order " + Guid.NewGuid().ToString("N")[..6] });
         var projectId = JsonDocument.Parse(await project.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
         var stages = Stages(await (await admin.GetAsync($"/api/projects/{projectId}")).Content.ReadAsStringAsync());
         var second = stages[1].GetProperty("id").GetString()!;

@@ -43,7 +43,7 @@ public class TenantIsolationTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<string> ProjectAsync(HttpClient admin, string name, string clientId)
     {
-        var r = await admin.PostAsJsonAsync("/api/projects", new { name, deadline = "2027-06-30" });
+        var r = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name, deadline = "2027-06-30" });
         r.EnsureSuccessStatusCode();
         var id = Str(Json(await r.Content.ReadAsStringAsync()), "id");
         (await admin.PostAsJsonAsync($"/api/clients/{clientId}/projects", new { projectId = id, shortDescription = name })).EnsureSuccessStatusCode();
@@ -118,6 +118,22 @@ public class TenantIsolationTests(AppFixture app) : IClassFixture<AppFixture>
         Check("GET admin users", await a.GetAsync("/api/admin/users"));
         Check("GET suppliers", await a.GetAsync("/api/suppliers"));
 
+        // Timers, history, attachments and the working day belong to the team.
+        (await admin.PostAsync($"/api/items/{bItemId}/attachments?name=b.png", new ByteArrayContent([1, 2, 3]))).EnsureSuccessStatusCode();
+        var bFiles = Json(await (await admin.GetAsync($"/api/items/{bItemId}/attachments")).Content.ReadAsStringAsync());
+        var bFileId = Str(bFiles.GetProperty("files")[0], "id");
+        Check("GET B item history", await a.GetAsync($"/api/items/{bItemId}/history"));
+        Check("GET B item files", await a.GetAsync($"/api/items/{bItemId}/attachments"));
+        Check("GET B file", await a.GetAsync($"/api/attachments/{bFileId}"));
+        Check("DELETE B file", await a.DeleteAsync($"/api/attachments/{bFileId}"));
+        Check("POST B file", await a.PostAsync($"/api/items/{bItemId}/attachments?name=a.png", new ByteArrayContent([1])));
+        Check("POST hold on B item", await a.PostAsJsonAsync($"/api/items/{bItemId}/hold", new { hold = true, reason = "x" }));
+        Check("POST timer on B item", await a.PostAsync($"/api/items/{bItemId}/timer/start", null));
+        Check("GET B stage history", await a.GetAsync($"/api/projects/{projectB}/stage-history?stage=open"));
+        Check("GET my day", await a.GetAsync("/api/my-day"));
+        Check("GET attention", await a.GetAsync("/api/attention"));
+        Check("GET time report", await a.GetAsync("/api/reports/time"));
+
         // Raw identifiers are refused outright.
         Check("raw GUID project route", await a.GetAsync($"/api/projects/{Guid.NewGuid()}"));
 
@@ -135,6 +151,13 @@ public class TenantIsolationTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Contains(aView.GetProperty("issues").EnumerateArray(), i => Str(i, "title").Contains("A-only"));
         var bLeak = await (await a.GetAsync($"/api/portal/projects/{projectA}")).Content.ReadAsStringAsync();
         Assert.DoesNotContain("B-only", bLeak);
+
+        // The team sees which clients a project belongs to. A client's login is not told.
+        async Task<JsonElement> Listed(HttpClient http) =>
+            Json(await (await http.GetAsync("/api/projects")).Content.ReadAsStringAsync()).GetProperty("projects")
+                .EnumerateArray().Single(p => Str(p, "name") == "Project A").GetProperty("clients");
+        Assert.StartsWith("Client A", Str((await Listed(admin))[0], "name"));
+        Assert.Equal(0, (await Listed(a)).GetArrayLength());
 
         // Client B's own login still sees B's issue text.
         var bView = await (await b.GetAsync($"/api/portal/projects/{projectB}")).Content.ReadAsStringAsync();

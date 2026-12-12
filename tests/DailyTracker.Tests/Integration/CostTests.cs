@@ -19,7 +19,7 @@ public class CostTests(AppFixture app) : IClassFixture<AppFixture>
 
     private async Task<string> ProjectAsync(HttpClient admin)
     {
-        var r = await admin.PostAsJsonAsync("/api/projects", new { name = "Cost project " + Guid.NewGuid().ToString("N")[..6] });
+        var r = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Cost project " + Guid.NewGuid().ToString("N")[..6] });
         r.EnsureSuccessStatusCode();
         return IdOf(await r.Content.ReadAsStringAsync());
     }
@@ -86,7 +86,7 @@ public class CostTests(AppFixture app) : IClassFixture<AppFixture>
         await using var conn = app.RawConnection();
         await conn.OpenAsync();
         await using var cmd = new Npgsql.NpgsqlCommand("SELECT \"Description\" FROM project_costs WHERE \"Description\" LIKE @p LIMIT 1", conn);
-        cmd.Parameters.AddWithValue("p", "enc:v1:%");
+        cmd.Parameters.AddWithValue("p", "enc:v2:%");
         var stored = (string?)await cmd.ExecuteScalarAsync();
         Assert.NotNull(stored);
         Assert.DoesNotContain("Confidential", stored);

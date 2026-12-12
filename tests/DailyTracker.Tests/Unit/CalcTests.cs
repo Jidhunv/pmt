@@ -99,4 +99,22 @@ public class CalcTests
         Assert.Equal(1, row.BugsOpen);
         Assert.Equal(50.0, row.PercentFixed);
     }
+
+    [Fact]
+    public void FeatureProgressCountsEnhancementsToo_AndIsWholePercent()
+    {
+        var feature = new WorkItem { Id = Guid.NewGuid(), Type = ItemTypes.Feature, Title = "Export" };
+        var items = new List<WorkItem>
+        {
+            feature,
+            new() { Id = Guid.NewGuid(), Type = ItemTypes.Bug, ParentId = feature.Id, Status = ItemStatus.Done },
+            new() { Id = Guid.NewGuid(), Type = ItemTypes.Enhancement, ParentId = feature.Id, Status = ItemStatus.Open },
+            new() { Id = Guid.NewGuid(), Type = ItemTypes.Enhancement, ParentId = feature.Id, Status = ItemStatus.Done },
+        };
+        var row = Assert.Single(Calc.Features(items, null));
+        Assert.Equal(1, row.Bugs);
+        Assert.Equal(67.0, row.PercentFixed); // 2 of 3 finished (1 bug, 1 enhancement), 66.7 rounded to a whole percent
+        Assert.Equal(100.0, Calc.FeatureProgress(0, 0));
+        Assert.Equal(33.0, Calc.FeatureProgress(3, 1));
+    }
 }

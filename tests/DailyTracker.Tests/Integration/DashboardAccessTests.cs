@@ -41,7 +41,9 @@ public class DashboardAccessTests(AppFixture app) : IClassFixture<AppFixture>
         var reportId = JsonDocument.Parse(await (await admin.GetAsync("/api/admin/users")).Content.ReadAsStringAsync())
             .RootElement.GetProperty("users").EnumerateArray().Single(u => u.GetProperty("name").GetString() == "Report")
             .GetProperty("id").GetString()!;
-        (await admin.PostAsJsonAsync("/api/items", new { type = "task", title = "Report's task", assigneeIds = new[] { reportId } })).EnsureSuccessStatusCode();
+        var projectId = JsonDocument.Parse(await (await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Report project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetString();
+        (await admin.PostAsJsonAsync("/api/items", new { type = "task", title = "Report's task", startDate = "2026-01-05", dueDate = "2026-01-06", projectId, assigneeIds = new[] { reportId } })).EnsureSuccessStatusCode();
 
         using var report = app.Factory.CreateClient().As(reportToken);
         using var boss = app.Factory.CreateClient().As(bossToken);

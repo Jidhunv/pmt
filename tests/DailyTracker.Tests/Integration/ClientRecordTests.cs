@@ -35,7 +35,7 @@ public class ClientRecordTests(AppFixture app) : IClassFixture<AppFixture>
             new { name = "Escalation Person", role = "Director", phone = "+91 90000 00002", email = "esc@client.example", escalationLevel = 3 });
         Assert.Equal(HttpStatusCode.Created, contact.StatusCode);
 
-        var project = await admin.PostAsJsonAsync("/api/projects", new { name = "Client project", deadline = "2027-03-01" });
+        var project = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Client project", deadline = "2027-03-01" });
         var projectId = IdOf(await project.Content.ReadAsStringAsync());
         var link = await admin.PostAsJsonAsync($"/api/clients/{clientId}/projects",
             new { projectId, startDate = "2026-11-01", endDate = "2027-02-01", shortDescription = "Rollout" });
@@ -87,7 +87,7 @@ public class ClientRecordTests(AppFixture app) : IClassFixture<AppFixture>
 
         await using var conn = app.RawConnection();
         await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand("SELECT \"Phone\" FROM clients WHERE \"Phone\" LIKE 'enc:v1:%' LIMIT 1", conn);
+        await using var cmd = new NpgsqlCommand("SELECT \"Phone\" FROM clients WHERE \"Phone\" LIKE 'enc:v2:%' LIMIT 1", conn);
         var stored = (string?)await cmd.ExecuteScalarAsync();
         Assert.NotNull(stored);
         Assert.DoesNotContain("77777", stored);
@@ -97,7 +97,7 @@ public class ClientRecordTests(AppFixture app) : IClassFixture<AppFixture>
     public async Task ProjectDocumentAndMilestonesAreSaved()
     {
         using var admin = await AdminAsync();
-        var project = await admin.PostAsJsonAsync("/api/projects", new { name = "Doc project", deadline = "2027-01-10" });
+        var project = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Doc project", deadline = "2027-01-10" });
         var projectId = IdOf(await project.Content.ReadAsStringAsync());
 
         var doc = await admin.PutAsJsonAsync($"/api/projects/{projectId}/document",

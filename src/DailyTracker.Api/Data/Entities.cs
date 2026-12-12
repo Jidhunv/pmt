@@ -5,6 +5,9 @@ namespace DailyTracker.Api.Data;
 public class AppUser
 {
     public Guid Id { get; set; }
+    // Changes on logout, password change and password reset. A token carries the stamp it was issued with,
+    // so those actions end every session the person already has.
+    public Guid SecurityStamp { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Username { get; set; } = "";
     public string Role { get; set; } = BuiltInRoles.Member;   // key of an AppRole
@@ -13,6 +16,8 @@ public class AppUser
     public bool IsActive { get; set; } = true;
     public int FailedLogins { get; set; }
     public DateTimeOffset? LockedUntil { get; set; }
+    // What one hour of this person's time costs. Set by the top level only; never shown to anyone else.
+    public decimal HourlyCost { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
 
@@ -23,6 +28,7 @@ public class AppRole
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public string Permissions { get; set; } = "";     // comma-separated permission keys
+    public string Scopes { get; set; } = "";          // area=self|all;... (see AccessModel); empty means all
     public bool IsBuiltIn { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -46,7 +52,9 @@ public static class Perm
     public const string AnswerStages = "stages.answer";     // fill in a stage questionnaire
     public const string CompleteStages = "stages.complete"; // mark a stage completed
     public const string ManageSprints = "sprints.manage";   // sprints, backlog, retrospectives
-    public const string ReportTeam = "reports.team";        // staff performance, bug and feature reports
+    public const string ReportOwn = "reports.own";          // see my own performance and how it compares with the team average
+    public const string ReportTeam = "reports.team";        // see the reports of the people in my reporting line
+    public const string ReportCompare = "reports.compare";  // compare every person with each other and with the average, incl. incentives
     public const string ReportManagement = "reports.management"; // management summary and stage reports
     public const string Export = "reports.export";          // CSV downloads
     public const string CustomerMetrics = "customers.metrics"; // customer contact, issue and escalation metrics, granted separately
@@ -58,12 +66,15 @@ public static class Perm
     public const string AnswerOps = "ops.answer";           // answer the daily operations and security checks
     public const string ApproveReleases = "releases.approve"; // approve a production release (never for the release's own developer)
     public const string ManageAi = "ai.manage";              // choose the AI model, its address and key, and allow cloud use
+    public const string ViewCost = "cost.view";              // see project cost in money, and the cost report (never shown to others)
+    public const string ManageCost = "cost.manage";          // set each person's hourly cost in Settings
+    public const string SetHours = "hours.update";           // set or change the planned hours on a task (supervisor only)
 
     public static readonly string[] All =
     [
         LogWork, ViewTeam, ManageAttendance, EditWork, AssignTasks, ManageProjects, AnswerStages, CompleteStages,
-        ManageSprints, ReportTeam, ReportManagement, Export, CustomerMetrics, ManageCosts, ViewAudit, ManageUsers, ManageRoles, UsePortal,
-        AnswerOps, ApproveReleases, ManageAi,
+        ManageSprints, ReportOwn, ReportTeam, ReportCompare, ReportManagement, Export, CustomerMetrics, ManageCosts, ViewAudit, ManageUsers, ManageRoles, UsePortal,
+        AnswerOps, ApproveReleases, ManageAi, ViewCost, ManageCost, SetHours,
     ];
 }
 
@@ -76,6 +87,9 @@ public class Project
     public string Description { get; set; } = "";
     public DateOnly? Deadline { get; set; }
     public Guid? ProductId { get; set; }              // the product this project delivers
+    // The hours the project is planned for, entered by its project manager at onboarding. Each feature or enhancement
+    // added later adds its own build hours on top (see ProjectHours).
+    public int PlannedMinutes { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
 
@@ -305,12 +319,13 @@ public static class ItemTypes
 }
 
 // The agile life cycle of a feature, bug, enhancement or task, in order:
-// requested -> in development -> ready for test -> in test -> delivered -> accepted by the client.
+// to do -> in development -> sandbox -> testing -> delivered -> accepted by the client.
+// A failed test sends the item back to development, and the next round starts.
 public static class ItemStatus
 {
     public const string Open = "open";                  // requested
     public const string InProgress = "in-progress";     // in development
-    public const string ReadyForTest = "ready-for-test";
+    public const string ReadyForTest = "ready-for-test";  // in the sandbox, waiting for a tester
     public const string InTest = "in-test";
     public const string Fixed = "fixed";                // delivered, awaiting client
     public const string Done = "done";                  // accepted by the client
@@ -371,6 +386,63 @@ public class WorkItem
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? FixedAt { get; set; }
+    public int? EstimateMinutes { get; set; }          // how long the work should take; timers count down from this
+    public bool IsAdditional { get; set; }             // a feature added to the product after its first set of features
+    public Guid? BuildsOnId { get; set; }              // the earlier feature an additional feature extends
+    public DateTimeOffset? OnHoldSince { get; set; }   // kept aside: not being worked on, but not finished
+    public string HoldReason { get; set; } = "";       // encrypted at rest
+}
+
+// One recorded change to an item: a stage move, a date or estimate change, a hold, or a change of people.
+// Written by AppDbContext whenever an item is saved, so no endpoint can change an item without leaving a trace.
+public class ItemChange
+{
+    public long Id { get; set; }
+    public Guid ItemId { get; set; }
+    public DateTimeOffset At { get; set; }
+    public Guid? ActorId { get; set; }
+    public string Stage { get; set; } = "";            // the stage the item was in after the change
+    public string Kind { get; set; } = "";
+    public string From { get; set; } = "";             // encrypted at rest
+    public string To { get; set; } = "";               // encrypted at rest
+    public string Note { get; set; } = "";             // encrypted at rest
+}
+
+public static class ChangeKinds
+{
+    public const string Created = "created";
+    public const string Moved = "moved";
+    public const string SentBack = "sent-back";        // returned to development, for example after a failed test
+    public const string StartDate = "start-date";
+    public const string DueDate = "due-date";
+    public const string Estimate = "estimate";
+    public const string Held = "held";
+    public const string Resumed = "resumed";
+    public const string Assigned = "assigned";         // To holds the user's ID; it is shown as a name
+    public const string Unassigned = "unassigned";
+    public const string FileAdded = "file-added";
+    public const string FileRemoved = "file-removed";
+}
+
+// A file attached to an item. The name and the content are encrypted at rest.
+public class ItemAttachment
+{
+    public Guid Id { get; set; }
+    public Guid ItemId { get; set; }
+    public string FileName { get; set; } = "";
+    public int Size { get; set; }
+    public byte[] Data { get; set; } = [];
+    public Guid UploadedBy { get; set; }
+    public DateTimeOffset UploadedAt { get; set; }
+}
+
+// Work a person ticked to do on one day.
+public class DayPlan
+{
+    public Guid UserId { get; set; }
+    public DateOnly Date { get; set; }
+    public Guid ItemId { get; set; }
+    public DateTimeOffset AddedAt { get; set; }
 }
 
 // A task can have several people working on it. Each assignment records who gave it and when.
@@ -405,6 +477,9 @@ public class WorkTimer
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? StoppedAt { get; set; }
     public string StopReason { get; set; } = "";
+    public bool AutoClosed { get; set; }               // left running overnight and closed at 23:59; the person can correct it
+    public DateTimeOffset? CheckedAt { get; set; }     // last time the person confirmed "continue" at the two-hour check
+    public DateTimeOffset? PromptedAt { get; set; }    // when the person was last warned at the two-hour check; repeated every two hours until answered
 }
 
 public static class WorkflowKinds
@@ -419,12 +494,14 @@ public static class WorkflowKinds
     public const string MovedToProduction = "moved-to-production";
     public const string ClientConfirmed = "client-confirmed";
     public const string ClientFeedback = "client-feedback";
+    public const string Certified = "certified";  // the tester certified it for production (every test case passed)
+    public const string Accepted = "accepted";    // the client's acceptance was recorded: who, and how
 
     // The order the steps normally happen in. Used to draw the timeline.
     public static readonly string[] Order =
     [
         Assigned, Started, Finished, GivenForTesting, Reworked, PreProduction, UserAcceptance,
-        MovedToProduction, ClientConfirmed, ClientFeedback,
+        MovedToProduction, ClientConfirmed, ClientFeedback, Certified, Accepted,
     ];
 
     public static readonly Dictionary<string, string> Labels = new()
@@ -439,6 +516,8 @@ public static class WorkflowKinds
         [MovedToProduction] = "Moved to production",
         [ClientConfirmed] = "Client confirmed",
         [ClientFeedback] = "Client feedback",
+        [Certified] = "Certified for production",
+        [Accepted] = "Accepted by the client",
     };
 }
 
@@ -688,4 +767,17 @@ public class AuditEvent
     public string EntityId { get; set; } = "";
     public string Detail { get; set; } = "";           // never contains secrets or passwords
     public string? Ip { get; set; }
+}
+
+// ---------- Key rotation ----------
+
+// One record each time the stored data is re-encrypted under the current data key. The app compares the latest record
+// with the key in use: a rotation older than 30 days, or a key that changed since the last re-encrypt, is an alert.
+public class KeyRotation
+{
+    public Guid Id { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string KeyId { get; set; } = "";     // fingerprint of the key the data was re-encrypted under (never the key)
+    public int Rows { get; set; }               // rows rewritten by this run
+    public Guid? ActorId { get; set; }
 }

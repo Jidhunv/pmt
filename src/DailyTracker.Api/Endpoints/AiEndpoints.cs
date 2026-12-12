@@ -57,6 +57,7 @@ public static class AiEndpoints
         var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id);
         if (item is null || item.ProjectId is not { } project) return (null, null, Results.NotFound(new { error = "Item not found." }));
         var visible = await Common.VisibleProjectIds(db, me!).ToListAsync();
+        if (await SelfScope.HidesItem(db, me!, id)) return (null, null, Results.NotFound(new { error = "Item not found." }));
         if (!visible.Contains(project)) return (null, null, Results.NotFound(new { error = "Item not found." }));
         return (me, item, null);
     }

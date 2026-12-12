@@ -79,10 +79,10 @@ public class ProjectForecastTests
     }
 
     [Fact]
-    public void NothingOpenFinishesToday()
+    public void NothingOpenIsNotForecast()
     {
+        // No open work: nothing to forecast, so the status says so (the endpoint then gives no finish date).
         var r = ProjectForecast.Build([], [], 1, Monday, new DateOnly(2026, 11, 30));
-        Assert.Equal(Monday, r.Finish);
-        Assert.Equal("on-track", r.Status);
+        Assert.Equal("nothing-to-forecast", r.Status);
     }
 }

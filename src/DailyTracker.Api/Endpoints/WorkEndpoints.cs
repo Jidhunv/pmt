@@ -13,13 +13,15 @@ public static class WorkEndpoints
         Guid? StageId, Guid[]? AssigneeIds, Guid? SprintId, int? StoryPoints, string? StartDate, string? DueDate,
         bool? RequestedByClient,
         string? Reason, string? FixNeeded, string? BusinessCase, string? AcceptanceCriteria,
-        string? StepsToReproduce, string? ExpectedResult, string? ActualResult, string? Environment, string? Priority);
+        string? StepsToReproduce, string? ExpectedResult, string? ActualResult, string? Environment, string? Priority,
+        int? EstimateMinutes = null, bool? IsAdditional = null, Guid? BuildsOnId = null);
 
     public sealed record ItemUpdateRequest(
         string? Title, string? Description, string? Status, string? Severity,
         Guid? SprintId, bool? ClearSprint, int? StoryPoints, string? StartDate, string? DueDate, Guid[]? AssigneeIds,
         string? Reason, string? FixNeeded, string? BusinessCase, string? AcceptanceCriteria,
-        string? StepsToReproduce, string? ExpectedResult, string? ActualResult, string? Environment, string? Priority);
+        string? StepsToReproduce, string? ExpectedResult, string? ActualResult, string? Environment, string? Priority,
+        int? EstimateMinutes = null, string? ChangeReason = null);
 
     public sealed record StepRequest(string? Kind, string? Note, string? At);
     public sealed record FollowUpRequest(string? Note, string? NextDate);
@@ -35,7 +37,9 @@ public static class WorkEndpoints
         Guid CreatedBy, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? FixedAt,
         string Source, Guid? ReportedBy, IReadOnlyList<AssigneeView> Assignees,
         string Reason, string FixNeeded, string BusinessCase, string AcceptanceCriteria,
-        string StepsToReproduce, string ExpectedResult, string ActualResult, string Environment, string? Priority);
+        string StepsToReproduce, string ExpectedResult, string ActualResult, string Environment, string? Priority,
+        int? EstimateMinutes, long SpentSeconds, int Running, int Round, bool IsAdditional, Guid? BuildsOnId,
+        DateTimeOffset? OnHoldSince, string HoldReason, int Attachments);
 
     public static void MapWorkEndpoints(this WebApplication app)
     {
@@ -66,6 +70,12 @@ public static class WorkEndpoints
         var ids = items.Select(i => i.Id).ToList();
         var assignees = await db.ItemAssignees.Where(a => ids.Contains(a.ItemId)).ToListAsync();
         var names = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
+        var now = DateTimeOffset.UtcNow;
+        var timers = (await db.WorkTimers.AsNoTracking().Where(t => ids.Contains(t.ItemId)).ToListAsync()).ToLookup(t => t.ItemId);
+        var reworks = await db.WorkflowEvents.Where(e => ids.Contains(e.ItemId) && e.Kind == WorkflowKinds.Reworked)
+            .GroupBy(e => e.ItemId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count);
+        var files = await db.Attachments.Where(a => ids.Contains(a.ItemId))
+            .GroupBy(a => a.ItemId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count);
         return items.Select(i => new ItemView(
             i.Id, i.Type, i.Title, i.Description, i.ProjectId, i.ParentId, i.StageId, i.SprintId, i.Status, i.Severity,
             i.StoryPoints, i.StartDate?.ToString("yyyy-MM-dd"), i.DueDate?.ToString("yyyy-MM-dd"),
@@ -76,7 +86,10 @@ public static class WorkEndpoints
                     a.AssignedBy, names.GetValueOrDefault(a.AssignedBy, "Former member"), a.AssignedAt))
                 .ToList(),
             i.Reason, i.FixNeeded, i.BusinessCase, i.AcceptanceCriteria,
-            i.StepsToReproduce, i.ExpectedResult, i.ActualResult, i.Environment, i.Priority))
+            i.StepsToReproduce, i.ExpectedResult, i.ActualResult, i.Environment, i.Priority,
+            i.EstimateMinutes, WorkTime.Seconds(timers[i.Id], now), timers[i.Id].Count(t => t.StoppedAt == null),
+            1 + reworks.GetValueOrDefault(i.Id), i.IsAdditional, i.BuildsOnId,
+            i.OnHoldSince, i.HoldReason, files.GetValueOrDefault(i.Id)))
             .ToList();
     }
 
@@ -119,7 +132,30 @@ public static class WorkEndpoints
                 item.FixedAt ??= at;
                 break;
         }
+        if (kind is not (WorkflowKinds.GivenForTesting or WorkflowKinds.PreProduction or WorkflowKinds.UserAcceptance))
+        {
+            item.OnHoldSince = null;
+            item.HoldReason = "";
+        }
         item.UpdatedAt = at;
+    }
+
+    private const int MaxEstimateMinutes = 60 * 1000;
+
+    // Hours on a task need "Set task hours". Hours on a feature or enhancement also come from project managers,
+    // because they add to the project's hours.
+    private static async Task<bool> CanSetEstimate(AppDbContext db, AppUser me, string type)
+    {
+        if (await Common.HasPermission(db, me, Perm.SetHours)) return true;
+        return type is ItemTypes.Feature or ItemTypes.Enhancement && await Common.HasPermission(db, me, Perm.ManageProjects);
+    }
+
+    // Work needs a from date and a to date, so everyone can see whether it is still running to plan.
+    private static string? DateProblem(string type, DateOnly? start, DateOnly? due)
+    {
+        if (type is ItemTypes.Task or ItemTypes.Subtask && (start is null || due is null))
+            return "A task needs a from date and a to date.";
+        return start is { } s && due is { } d && d < s ? "The to date is before the from date." : null;
     }
 
     private static async Task<IResult> Forbid(string message) =>
@@ -129,21 +165,23 @@ public static class WorkEndpoints
 
     private static async Task<IResult> ListItems(string? type, Guid? projectId, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
         if (deny is not null) return deny;
 
         var query = db.Items.AsQueryable();
         if (!string.IsNullOrEmpty(type)) query = query.Where(i => i.Type == type);
         if (projectId is { } p) query = query.Where(i => i.ProjectId == p);
         var items = await query.OrderBy(i => i.Type).ThenBy(i => i.Title).ToListAsync();
+        items = await SelfScope.VisibleItems(db, me!, items);
         return Results.Ok(new { items = await Views(db, items) });
     }
 
     // One item with everything about it: assignees, the timestamped timeline, follow-ups, and linked bugs.
     private static async Task<IResult> GetItem(Guid id, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
         if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
 
         var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id);
         if (item is null) return Results.NotFound();
@@ -182,11 +220,23 @@ public static class WorkEndpoints
             return Results.BadRequest(new { error = $"Description is too long (max {Common.MaxDescription})." });
         if (!Common.TryParseOptionalDate(req.StartDate, out var start) || !Common.TryParseOptionalDate(req.DueDate, out var due))
             return Results.BadRequest(new { error = "Dates must be yyyy-MM-dd." });
+        if (DateProblem(type, start, due) is { } dateProblem) return Results.BadRequest(new { error = dateProblem });
+        if (req.EstimateMinutes is < 0 or > MaxEstimateMinutes)
+            return Results.BadRequest(new { error = "The estimate must be between 0 and 1000 hours." });
+        if (req.EstimateMinutes is > 0 && !await CanSetEstimate(db, me!, type))
+            return Results.Json(new { error = "Only the supervisor can set the hours on a task." }, statusCode: StatusCodes.Status403Forbidden);
+        // A feature or enhancement adds its build hours to the project's hours, so it must say how long it takes to build.
+        if (type is ItemTypes.Feature or ItemTypes.Enhancement && req.EstimateMinutes is not > 0)
+            return Results.BadRequest(new { error = "Enter the hours to build this feature (more than 0)." });
+        if (req.BuildsOnId is { } earlier && !await db.Items.AnyAsync(i => i.Id == earlier && i.Type == ItemTypes.Feature))
+            return Results.BadRequest(new { error = "An additional feature can only build on another feature." });
         if (AnyTooLong(req.Reason, req.FixNeeded, req.BusinessCase, req.AcceptanceCriteria, req.StepsToReproduce, req.ExpectedResult, req.ActualResult, req.Environment))
             return Results.BadRequest(new { error = $"Each text field can be up to {Common.MaxText} characters." });
         if (!string.IsNullOrEmpty(req.Priority) && !ItemPriorities.All.Contains(req.Priority))
             return Results.BadRequest(new { error = "Unknown priority." });
 
+        if (type == ItemTypes.Task && req.ProjectId is null)
+            return Results.BadRequest(new { error = "Choose a project for this task." });
         if (req.ProjectId is { } pid && !await db.Projects.AnyAsync(p => p.Id == pid))
             return Results.BadRequest(new { error = "Project not found." });
         if (req.StageId is { } sid && !await db.Stages.AnyAsync(s => s.Id == sid && s.ProjectId == req.ProjectId))
@@ -242,6 +292,9 @@ public static class WorkEndpoints
             StoryPoints = req.StoryPoints is { } pts ? Math.Clamp(pts, 0, 100) : null,
             StartDate = start,
             DueDate = due,
+            EstimateMinutes = req.EstimateMinutes is > 0 ? req.EstimateMinutes : null,
+            IsAdditional = type == ItemTypes.Feature && (req.IsAdditional == true || req.BuildsOnId is not null),
+            BuildsOnId = type == ItemTypes.Feature ? req.BuildsOnId : null,
             Status = ItemStatus.Open,
             Severity = type == ItemTypes.Bug ? (Severities.All.Contains(req.Severity) ? req.Severity : "medium") : null,
             CreatedBy = me!.Id,
@@ -268,6 +321,7 @@ public static class WorkEndpoints
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
 
         var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id);
         if (item is null) return Results.NotFound();
@@ -332,6 +386,21 @@ public static class WorkEndpoints
             item.DueDate = d;
             changes.Add($"due {req.DueDate}");
         }
+        if ((req.StartDate is not null || req.DueDate is not null) && DateProblem(item.Type, item.StartDate, item.DueDate) is { } dateProblem)
+            return Results.BadRequest(new { error = dateProblem });
+        if (req.EstimateMinutes is { } estimate)
+        {
+            if (estimate is < 0 or > MaxEstimateMinutes) return Results.BadRequest(new { error = "The estimate must be between 0 and 1000 hours." });
+            int? wantedEstimate = estimate == 0 ? null : estimate;
+            if (wantedEstimate != item.EstimateMinutes && !await CanSetEstimate(db, me!, item.Type))
+                return Results.Json(new { error = "Only the supervisor can change the hours on a task." }, statusCode: StatusCodes.Status403Forbidden);
+            if (wantedEstimate != item.EstimateMinutes) { item.EstimateMinutes = wantedEstimate; changes.Add($"estimate {estimate} min"); }
+        }
+        if (req.ChangeReason is { } reason)
+        {
+            if (reason.Length > 2000) return Results.BadRequest(new { error = "The reason can be up to 2000 characters." });
+            db.ChangeNote = reason.Trim();
+        }
 
         // Changing who works on it is an assignment, so it needs the assign permission and leaves a timeline entry.
         if (req.AssigneeIds is not null)
@@ -387,8 +456,9 @@ public static class WorkEndpoints
     // Everything recorded against one item, newest first: its timeline steps and every audited change.
     private static async Task<IResult> Activity(Guid id, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
         if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
 
         var people = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
         var steps = await db.WorkflowEvents.Where(e => e.ItemId == id).ToListAsync();
@@ -400,16 +470,24 @@ public static class WorkEndpoints
         return Results.Ok(new { rows });
     }
 
+    internal static List<string> SplitList(string? csv) =>
+        (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToList();
+
     // Search across every feature, bug, enhancement and task. Text is decrypted when read, so it is matched in memory.
+    // type and status are comma-separated lists; an empty list matches everything.
     private static async Task<IResult> Search(string? q, string? type, string? status, Guid? projectId, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
         if (deny is not null) return deny;
 
         var term = (q ?? "").Trim();
+        var types = SplitList(type);
+        var statuses = SplitList(status);
         var items = await db.Items
-            .Where(i => (type == null || i.Type == type) && (status == null || i.Status == status) && (projectId == null || i.ProjectId == projectId))
+            .Where(i => (types.Count == 0 || types.Contains(i.Type)) && (statuses.Count == 0 || statuses.Contains(i.Status))
+                && (projectId == null || i.ProjectId == projectId))
             .ToListAsync();
+        items = await SelfScope.VisibleItems(db, me!, items);
         bool Has(string? text) => text is not null && text.Contains(term, StringComparison.OrdinalIgnoreCase);
         var matches = items
             .Where(i => term.Length == 0 || Has(i.Title) || Has(i.Description) || Has(i.AcceptanceCriteria) || Has(i.Reason)
@@ -436,10 +514,11 @@ public static class WorkEndpoints
 
     // A timestamped step in the item's life: started, finished, given for testing, reworked, and so on.
     // The time defaults to now. A past time can be entered (not in the future) so late updates still record correctly.
-    private static async Task<IResult> AddStep(Guid id, StepRequest req, HttpContext ctx, AppDbContext db)
+    private static async Task<IResult> AddStep(Guid id, StepRequest req, HttpContext ctx, AppDbContext db, AttendanceRules rules)
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
 
         var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id);
         if (item is null) return Results.NotFound();
@@ -465,9 +544,12 @@ public static class WorkEndpoints
             if (at > now) return Results.BadRequest(new { error = "A step cannot be in the future." });
         }
 
+        db.ChangeNote = note.Length > 2000 ? note[..2000] : note;
         Record(db, item, req.Kind, me!.Id, at, note);
         if (req.Kind != WorkflowKinds.ClientFeedback) ApplyStep(item, req.Kind, at);
         if (ItemStatus.IsResolved(item.Status)) await TimerEndpoints.StopRunning(db, item.Id, at, "Work finished");
+        // Starting work now starts the timer. A step entered for an earlier time is a record only.
+        if (req.Kind == WorkflowKinds.Started && at == now) await TimerEndpoints.TryStart(db, item, me.Id, now, rules);
         Common.Audit(db, ctx, me.Id, "item.step", "item", id.ToString(), $"{req.Kind} at {at:u}");
         await db.SaveChangesAsync();
         return Results.Ok(new { ok = true });
@@ -477,6 +559,7 @@ public static class WorkEndpoints
     {
         var (me, deny) = await Common.Require(ctx, db, Perm.EditWork);
         if (deny is not null) return deny;
+        if (await SelfScope.HidesItem(db, me!, id)) return Results.NotFound();
 
         if (!await db.Items.AnyAsync(i => i.Id == id)) return Results.NotFound();
         var note = (req.Note ?? "").Trim();
@@ -621,12 +704,13 @@ public static class WorkEndpoints
     // Backlog: open work on the project that is not in any sprint, ordered for planning.
     private static async Task<IResult> Backlog(Guid? projectId, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ViewTeam);
         if (deny is not null) return deny;
         var q = db.Items.Where(i => i.SprintId == null && i.Type != ItemTypes.Bug);
         if (projectId is { } p) q = q.Where(i => i.ProjectId == p);
         var items = await q.Where(i => !(i.Status == ItemStatus.Fixed || i.Status == ItemStatus.Done))
             .OrderBy(i => i.CreatedAt).ToListAsync();
+        items = await SelfScope.VisibleItems(db, me!, items);
         return Results.Ok(new { items = await Views(db, items) });
     }
 }

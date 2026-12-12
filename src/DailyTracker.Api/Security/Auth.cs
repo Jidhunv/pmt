@@ -44,6 +44,7 @@ public sealed class TokenService(Config.AppSettings settings)
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new Claim(ClaimTypes.Role, user.Role),
             new Claim("name", user.Name),
+            new Claim("stamp", user.SecurityStamp.ToString()),
         };
         var token = new JwtSecurityToken(Issuer, Audience, claims, expires: DateTime.UtcNow.Add(Lifetime), signingCredentials: creds);
         return new JwtSecurityTokenHandler().WriteToken(token);

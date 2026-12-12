@@ -12,6 +12,10 @@ public static class AiSettingsEndpoints
 {
     public sealed record ProviderRequest(string? Model, string? BaseUrl, string? ApiKey, bool? ClearKey);
     public sealed record AiSettingsRequest(string? Provider, bool? AllowCloud, Dictionary<string, ProviderRequest>? Providers);
+    public sealed record KeyRequest(string? ApiKey);
+
+    // Keys older than this are flagged on the AI models page, so they get replaced on a schedule.
+    public const int KeyRotationDays = 90;
 
     private static readonly Regex ModelName = new(@"^[A-Za-z0-9._:/\-]{1,120}$", RegexOptions.Compiled);
 
@@ -22,6 +26,8 @@ public static class AiSettingsEndpoints
         api.MapGet("/", Get);                                  // ai.manage
         api.MapPut("/", Save);                                 // ai.manage
         api.MapPost("/test", Test).RequireRateLimiting("polish"); // ai.manage, sends one harmless word
+        api.MapPost("/keys/{provider}", RotateKey);           // ai.manage: add or replace one model's key, recorded as a rotation
+        api.MapDelete("/keys/{provider}", RevokeKey);         // ai.manage: remove one model's key now
     }
 
     private static (string Model, string BaseUrl) Effective(LlmProviders.Info p, AiProviderSettings? saved, AppSettings settings)
@@ -47,11 +53,16 @@ public static class AiSettingsEndpoints
             {
                 var saved = doc?.Providers.GetValueOrDefault(p.Key);
                 var (model, baseUrl) = Effective(p, saved, settings);
+                var age = saved?.KeySetAt is { } set ? DateTimeOffset.UtcNow - set : (TimeSpan?)null;
                 return new
                 {
                     key = p.Key, label = p.Label, needsKey = p.NeedsKey,
                     model, baseUrl, defaultBaseUrl = p.DefaultBaseUrl,
                     keySaved = !string.IsNullOrEmpty(saved?.ApiKeyEnc),   // only whether a key is saved, never the key
+                    keyLast4 = saved?.KeyLast4 ?? "",
+                    keySetAt = saved?.KeySetAt,
+                    keyAgeDays = age is null ? (int?)null : (int)age.Value.TotalDays,
+                    keyStale = age is { } a && a > TimeSpan.FromDays(KeyRotationDays),
                     cloud = LlmPolicy.IsCloud(p.Key, model, baseUrl),
                 };
             }),
@@ -84,9 +95,13 @@ public static class AiSettingsEndpoints
                 return Results.BadRequest(new { error = $"{p.Label}: {urlError}" });
 
             var keyEnc = saved?.ApiKeyEnc ?? "";
+            DateTimeOffset? keySetAt = saved?.KeySetAt;
+            var keyLast4 = saved?.KeyLast4 ?? "";
             if (input?.ClearKey == true)
             {
                 keyEnc = "";
+                keySetAt = null;
+                keyLast4 = "";
                 keysChanged.Add(p.Key + " (removed)");
             }
             else if (!string.IsNullOrEmpty(input?.ApiKey))
@@ -94,8 +109,10 @@ public static class AiSettingsEndpoints
                 var key = input.ApiKey.Trim();
                 if (key.Length > 300 || key.Any(char.IsControl) || key.Any(char.IsWhiteSpace))
                     return Results.BadRequest(new { error = $"{p.Label}: the key has characters that are not allowed." });
+                keysChanged.Add(p.Key + (keyEnc.Length > 0 ? " (replaced)" : " (added)"));
                 keyEnc = cipher.Encrypt(key);
-                keysChanged.Add(p.Key);
+                keySetAt = DateTimeOffset.UtcNow;
+                keyLast4 = Last4(key);
             }
 
             // The model that is chosen must be complete before it is saved.
@@ -106,7 +123,7 @@ public static class AiSettingsEndpoints
                 if (p.NeedsKey && keyEnc.Length == 0) return Results.BadRequest(new { error = $"Enter the API key for {p.Label}." });
             }
 
-            result[p.Key] = new AiProviderSettings(model, baseUrl, keyEnc);
+            result[p.Key] = new AiProviderSettings(model, baseUrl, keyEnc, keySetAt, keyLast4);
         }
 
         var allowCloud = req.AllowCloud ?? false;
@@ -114,6 +131,55 @@ public static class AiSettingsEndpoints
             new AiSettingsDoc(active.Key, allowCloud, result, DateTimeOffset.UtcNow), me!.Id);
         Common.Audit(db, ctx, me.Id, "ai.settings", "ai-settings", DbLlmConfigSource.Key,
             $"model={active.Key}; cloud use={allowCloud}; keys changed: {(keysChanged.Count == 0 ? "none" : string.Join(", ", keysChanged))}");
+        await db.SaveChangesAsync();
+        return Results.Ok(new { ok = true });
+    }
+
+    private static string Last4(string key) => key.Length >= 4 ? key[^4..] : "";
+
+    // Replaces one model's key at once: the old key stops working here the moment the new one is saved.
+    private static async Task<IResult> RotateKey(string provider, KeyRequest req, HttpContext ctx, AppDbContext db, FieldCipher cipher)
+    {
+        var (me, deny) = await Common.Require(ctx, db, Perm.ManageAi);
+        if (deny is not null) return deny;
+        if (LlmProviders.Find(provider) is null) return Results.NotFound();
+
+        var key = (req.ApiKey ?? "").Trim();
+        if (key.Length == 0) return Results.BadRequest(new { error = "Paste the new key first." });
+        if (key.Length > 300 || key.Any(char.IsControl) || key.Any(char.IsWhiteSpace))
+            return Results.BadRequest(new { error = "The key has characters that are not allowed." });
+
+        var (_, doc) = await DocumentStore.GetAsync<AiSettingsDoc>(db, DbLlmConfigSource.Collection, DbLlmConfigSource.Key);
+        var providers = doc is null ? new Dictionary<string, AiProviderSettings>() : new Dictionary<string, AiProviderSettings>(doc.Providers);
+        var before = providers.GetValueOrDefault(provider);
+        var now = DateTimeOffset.UtcNow;
+        providers[provider] = new AiProviderSettings(before?.Model ?? "", before?.BaseUrl ?? "", cipher.Encrypt(key), now, Last4(key));
+        DocumentStore.Put(db, DbLlmConfigSource.Collection, DbLlmConfigSource.Key,
+            new AiSettingsDoc(doc?.Provider ?? LlmProviders.Ollama, doc?.AllowCloud ?? false, providers, now), me!.Id);
+        Common.Audit(db, ctx, me.Id, "ai.key.rotated", "ai-settings", provider,
+            $"{(string.IsNullOrEmpty(before?.ApiKeyEnc) ? "added" : "replaced")}; ends {Last4(key)}");
+        await db.SaveChangesAsync();
+        return Results.Ok(new { ok = true, keyLast4 = Last4(key), keySetAt = now });
+    }
+
+    private static async Task<IResult> RevokeKey(string provider, HttpContext ctx, AppDbContext db)
+    {
+        var (me, deny) = await Common.Require(ctx, db, Perm.ManageAi);
+        if (deny is not null) return deny;
+        if (LlmProviders.Find(provider) is null) return Results.NotFound();
+
+        var (_, doc) = await DocumentStore.GetAsync<AiSettingsDoc>(db, DbLlmConfigSource.Collection, DbLlmConfigSource.Key);
+        if (doc is null || !doc.Providers.TryGetValue(provider, out var before) || string.IsNullOrEmpty(before.ApiKeyEnc))
+            return Results.NotFound(new { error = "No key is saved for that model." });
+
+        var providers = new Dictionary<string, AiProviderSettings>(doc.Providers)
+        {
+            [provider] = before with { ApiKeyEnc = "", KeySetAt = null, KeyLast4 = "" },
+        };
+        var now = DateTimeOffset.UtcNow;
+        DocumentStore.Put(db, DbLlmConfigSource.Collection, DbLlmConfigSource.Key,
+            new AiSettingsDoc(doc.Provider, doc.AllowCloud, providers, now), me!.Id);
+        Common.Audit(db, ctx, me.Id, "ai.key.revoked", "ai-settings", provider, $"ended {before.KeyLast4}");
         await db.SaveChangesAsync();
         return Results.Ok(new { ok = true });
     }

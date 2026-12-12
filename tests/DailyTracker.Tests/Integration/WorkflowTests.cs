@@ -62,9 +62,11 @@ public class WorkflowTests(AppFixture app) : IClassFixture<AppFixture>
         created.EnsureSuccessStatusCode();
         var secondId = Id(JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement);
 
+        var projectId = JsonDocument.Parse(await (await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Shared project " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetString();
         var task = await admin.PostAsJsonAsync("/api/items", new
         {
-            type = "task", title = "Shared task", assigneeIds = new[] { adminId, secondId }, storyPoints = 3,
+            type = "task", title = "Shared task", startDate = "2026-01-05", dueDate = "2026-01-06", projectId, assigneeIds = new[] { adminId, secondId }, storyPoints = 3,
         });
         task.EnsureSuccessStatusCode();
         var taskId = Id(JsonDocument.Parse(await task.Content.ReadAsStringAsync()).RootElement);

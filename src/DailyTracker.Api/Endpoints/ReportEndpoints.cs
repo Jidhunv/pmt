@@ -151,7 +151,7 @@ public static class ReportEndpoints
         if (deny is not null) return deny;
 
         var today = Common.ParseDate(date, Common.Today(rules));
-        var yesterday = Insights.PreviousWorkingDay(today);
+        var yesterday = today.AddDays(-1); // the calendar day before today
         var people = await db.Users.ToDictionaryAsync(u => u.Id, u => u.Name);
         var names = await db.Projects.ToDictionaryAsync(p => p.Id, p => p.Name);
         var data = new LeadBriefing.Data(
@@ -207,10 +207,16 @@ public static class ReportEndpoints
     // Each project's stages, what was agreed, and what is blocking completion.
     private static async Task<IResult> Stages(Guid? projectId, HttpContext ctx, AppDbContext db)
     {
-        var (_, deny) = await Common.Require(ctx, db, Perm.ReportManagement);
+        var (me, deny) = await Common.Require(ctx, db, Perm.ReportManagement);
         if (deny is not null) return deny;
 
-        var stages = await db.Stages.Where(s => projectId == null || s.ProjectId == projectId).OrderBy(s => s.Order).ToListAsync();
+        // Same projects as the Dashboard's stage table for this person's scope.
+        var users = await db.Users.AsNoTracking().ToListAsync();
+        var scope = Dashboard.Scope(me!.Id, me.Role == BuiltInRoles.Admin, users);
+        var visible = Dashboard.VisibleProjectIds(scope, await db.Items.AsNoTracking().ToListAsync(),
+            await db.ItemAssignees.AsNoTracking().ToListAsync(), await db.ProjectMembers.AsNoTracking().ToListAsync(),
+            await db.Projects.AsNoTracking().ToListAsync(), me.Role == BuiltInRoles.Admin);
+        var stages = await db.Stages.Where(s => visible.Contains(s.ProjectId) && (projectId == null || s.ProjectId == projectId)).OrderBy(s => s.Order).ToListAsync();
         var answers = await db.StageAnswers.ToListAsync();
         var projects = await db.Projects.ToDictionaryAsync(p => p.Id, p => p.Name);
         var rows = stages.Select(s =>
@@ -342,7 +348,7 @@ public static class ReportEndpoints
     }
 
     // Quotes a CSV cell and neutralises spreadsheet formulas (=, +, -, @) so exported text cannot run in Excel.
-    private static string Csv(string? value)
+    internal static string Csv(string? value)
     {
         var v = value ?? "";
         if (v.Length > 0 && "=+-@\t\r".Contains(v[0])) v = "'" + v;

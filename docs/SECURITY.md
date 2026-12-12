@@ -13,13 +13,20 @@ third party is still required before production.
 | Encryption at rest | Free text (item titles and descriptions, log text, stage answers, follow-ups, contact summaries, escalation reasons, sprint goals, retrospectives) is encrypted with AES-256-GCM before it is written. The tag detects tampering. | `Security/FieldCipher.cs`, `Data/AppDbContext.cs` |
 | Passwords | ASP.NET Core `PasswordHasher` (PBKDF2-HMAC-SHA512, per-user salt, versioned). Minimum 12 characters, maximum 128, cannot equal the username. | `Security/Auth.cs` |
 | Brute force | Per-IP rate limit on login (`DT_LOGIN_RATE_PER_MIN`, default 10 per minute). Account lockout for 15 minutes after 5 failures. | `Program.cs`, `Endpoints/AuthEndpoints.cs` |
+| Data key rotation | Stored text and files are encrypted with AES-256-GCM under `DT_DATA_KEY`. Each value records which key wrote it (`enc:v2:<key id>:`). Rotation: set a new `DT_DATA_KEY`, move the old key to `DT_DATA_KEY_PREVIOUS`, restart, then an admin runs **Re-encrypt all data now** from the banner (one transaction, audited, recorded with the key id). Admins are alerted when the last re-encrypt is 30 days old, was never run, or the key changed since. Record IDs use their own key `DT_ID_KEY`, so rotating the data key never changes an ID. | `Security/FieldCipher.cs`, `Services/KeyRotationService.cs`, `Endpoints/AdminEndpoints.cs`, `Endpoints/AuthEndpoints.cs` |
+| Cost visibility | Money is shown only to roles with the `cost.view` permission (the Super admin role by default). Setting each person's hourly cost needs `cost.manage`. Everyone who can see a project sees only its hours and whether it is healthy or bleeding. Hourly amounts are kept out of the audit trail. | `Endpoints/AdminEndpoints.cs`, `Endpoints/ProjectEndpoints.cs`, `Services/ProjectHours.cs` |
+| Role grid and hours | Access is a grid of five actions (View, Read, Update, Delete, Export) per area, compiled to named permissions and checked on every endpoint. Setting the hours on a task needs `hours.update` (the supervisor); a project manager may also set them on features and enhancements. The server refuses the change with 403 otherwise, so the locked field in the browser is not the only control. | `Config/AccessModel.cs`, `Endpoints/WorkEndpoints.cs`, `Endpoints/AdminEndpoints.cs` |
+| Scope (own or all) | Per area, Self or All. Self (own records only) is offered only for the **work** and **team** areas, and is enforced on every route that takes an item id (get, change, activity, steps, follow-ups, history, hold, files, timers, releases, acceptance, move, logs, item test cases, AI drafts), on the item list, search and backlog, and on Team day (only the person's own row, logs and presentation mark; closing a session is limited to their own). The Administrator is never narrowed. Other areas are always All. Unowned items return 404, the same as missing ones. | `Endpoints/SelfScope.cs`, `Endpoints/WorkEndpoints.cs`, `Endpoints/ItemRecordEndpoints.cs`, `Endpoints/TimerEndpoints.cs`, `Endpoints/ReleaseEndpoints.cs`, `Endpoints/DayEndpoints.cs` |
+| Writing assistant audit | Every use is recorded in the audit trail (who, which field, how many characters). The text itself is never recorded. | `Endpoints/TextEndpoints.cs` |
+| Session end | Every token carries a security stamp that must match the stored one. Logout, a password change (by the person or an administrator reset) and a customer password reset all change the stamp, so every earlier token stops working at once. Sign-out also stops the person's running work timer. A timer keeps running when the sign-in expires or the browser closes; a background sweep (every 5 minutes) closes timers left open from an earlier day at 23:59 of their start day. An unanswered two-hour check is recorded every two hours and never stops the timer. | `Endpoints/AuthEndpoints.cs`, `Endpoints/Common.cs`, `Security/Auth.cs` |
 | User enumeration | Unknown user, wrong password, locked and inactive accounts all return the same 401 message. Failed lookups are slowed down. | `Endpoints/AuthEndpoints.cs` |
 | Sessions | JWT (HS256), 8-hour lifetime, issuer and audience checked, algorithm pinned. The account is checked on every request, so deactivation takes effect at once. | `Security/Auth.cs`, `Endpoints/Common.cs` |
 | Authorisation | One access check on every endpoint, by named permission. Roles are permission sets; admins always pass. Clients see only projects they were linked to. Members cannot backdate, cannot change a presented day, and cannot present other people. Nobody can demote or deactivate themselves. | `Endpoints/Common.cs`, `Config/DefaultRoles.cs`, `Endpoints/*.cs` |
 | Input validation | Length limits on every free-text field, enumerations checked against allow-lists, date format checked, malformed bodies answered with 400 and no internal detail. | `Endpoints/*.cs`, `Program.cs` |
 | CSV export | Permission-gated. Cells starting with `=`, `+`, `-`, `@` or a tab are prefixed to block spreadsheet formula injection. | `Endpoints/ReportEndpoints.cs` |
 | XSS | All values rendered by the front end are escaped. Content-Security-Policy allows scripts and styles from the same origin only, and blocks framing. | `wwwroot/app.js`, `Program.cs` |
-| Headers | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cache-Control: no-store`, HSTS in production, HTTPS redirect. | `Program.cs` |
+| Headers | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` (microphone allowed for the same origin only, for the Speak feature), `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy: same-origin`, `X-Permitted-Cross-Domain-Policies: none`, `Cache-Control: no-store` on API replies, HSTS in production, HTTPS redirect. | `Program.cs` |
+| Transfer size | Compression covers only the page files (HTML, CSS, JavaScript, SVG). JSON API replies are never compressed. Scripts load with `defer` and keep their order. | `Program.cs`, `wwwroot/index.html` |
 | Errors | Unhandled errors return a generic message, and the detail is written to the server log only. Malformed requests return 400. | `Program.cs` |
 | Database | Dedicated least-privilege role that owns only its own database. Queries are parameterised through EF Core. | `.env`, migrations |
 | Audit | Logins (success, failure, blocked), logouts, every item, step, log and assignment change, presentation marks, exports, user, role, project, stage, contact and escalation changes, with actor, time and IP. | `Data/Entities.cs`, `Endpoints/*.cs` |
@@ -27,7 +34,7 @@ third party is still required before production.
 | Project document | Business case, tech stack and architecture are encrypted at rest (AES-256-GCM), like the requirements and approach. | `Data/Entities.cs`, `Data/AppDbContext.cs` |
 | AI drafts | Business case and test-case drafts come from the local Ollama model only. Cloud model names are refused. Nothing is saved until a person accepts it. Each draft call is audited with the item ID, never the text. Items outside the user's projects return 404. | `Endpoints/AiEndpoints.cs`, `Services/TextPolisher.cs` |
 | CSV import | Same rules as the Excel import: `work.edit`, 5 MB and 1000 rows, all-or-nothing, every problem listed. The reader handles quoted fields and does not evaluate formulas. | `Services/ItemSheet.cs`, `Endpoints/ItemImportEndpoints.cs` |
-| AI model settings | Keys are encrypted with AES-256-GCM and never returned to the browser; only "key saved" is shown. Changes are audited by provider and key name, never by key value. Cloud use is off by default and refused at call time. Addresses must be https, except a machine on this network, and link-local addresses (including the cloud metadata address) are refused. Needs `ai.manage`. Test calls are rate limited. | `Services/Llm.cs`, `Endpoints/AiSettingsEndpoints.cs` |
+| AI model settings | Keys are encrypted with AES-256-GCM and never returned to the browser; only "key saved" is shown. Only the last four characters and the date set are shown. A key can be added, replaced or removed on the page, and a key older than 90 days is flagged for rotation. Changes are audited by provider, never by key value. Cloud use is off by default and refused at call time. Addresses must be https, except a machine on this network, and link-local addresses (including the cloud metadata address) are refused. Needs `ai.manage`. Test calls are rate limited. | `Services/Llm.cs`, `Endpoints/AiSettingsEndpoints.cs` |
 | Dependencies | `dotnet list package --vulnerable --include-transitive` reports no known vulnerable packages at the time of writing. Run it again before each release. | project files |
 
 ## About the encrypted links
@@ -42,7 +49,7 @@ third party is still required before production.
 
 ## Verified by automated tests
 
-`dotnet test DailyTracker.slnx` runs 161 tests against a real PostgreSQL database:
+`dotnet test DailyTracker.slnx` runs 191 tests against a real PostgreSQL database:
 
 - Every API route except login and the health check requires a login (read from the app's routing table, so new routes are checked automatically).
 
@@ -97,12 +104,12 @@ third party is still required before production.
 - **TLS:** The app enforces HTTPS redirection and HSTS, but certificate setup depends on the host. Use a trusted certificate in production.
 - **Database TLS:** `DT_DB_SSLMODE` defaults to `Prefer`. Set it to `Require` (or `VerifyFull`) in production.
 - **Session token storage:** the token is kept in `sessionStorage`, so it is cleared when the tab closes but is readable by script. The CSP and output escaping reduce this risk. An HttpOnly cookie design would remove it, at the cost of adding CSRF protection.
-- **Key management:** there is no key rotation yet. Rotating `DT_DATA_KEY` requires re-encrypting the stored fields and re-issuing every link, which is not automated. Keep a secure backup of `.env`, because losing the key makes encrypted content and existing links unusable.
+- **Key management:** AI provider keys can be rotated from the AI models page. Rotating `DT_DATA_KEY` itself still requires re-encrypting the stored fields and re-issuing every link, which is not automated. Keep a secure backup of `.env`, because losing the key makes encrypted content and existing links unusable.
 - **Encrypted fields are not searchable** in the database. Search on titles and descriptions must be done in the application.
 - **Audit trail** is append-only through the application, but a database administrator can still change it. Forward it to a write-once store if you need tamper evidence.
 - **Browser voice input** sends audio to the browser vendor's speech service (Google in Chrome, Microsoft in Edge), so it is outside this application's encryption.
-- **Password change and tokens:** tokens already issued are not revoked when a password changes. They expire within 8 hours, and deactivation takes effect at once.
 - **Client metrics** (contact, issue and escalation figures per client) need the separate `customers.metrics` permission. Only the Administrator has it by default. Granting it is an explicit choice on the Roles page.
+- **Scope is enforced only for work and team.** Self scope is offered for no other area. Project, client, report, sprint and release routes outside the work/team items still show all records to a role, so a scoped role must not be given those areas for private data. Extending Self to other areas needs each route checked the same way.
 
 ## Security review: what was checked and what changed
 
@@ -110,7 +117,11 @@ Checked in this review:
 
 | Check | Method | Result |
 |---|---|---|
-| Known vulnerable packages | `dotnet list package --vulnerable --include-transitive`, API and test projects | None reported |
+| Known vulnerable packages | `dotnet list package --vulnerable --include-transitive`, API and test projects | None reported (after pinning `Microsoft.Bcl.Cryptography`) |
+| Session revocation | Live API run: login, logout, password change, reuse of old tokens and passwords | Old tokens refused (401); new password works |
+| File uploads | Live API run: SVG and HTML files | Refused with 400 |
+| Error detail and enumeration | Live API run: wrong user vs wrong password, malformed JSON, raw GUIDs | Same message in each case; no stack traces; raw GUIDs 404 |
+| Tampered and unsigned tokens | Live API run: altered token, `alg: none` token | Both 401 |
 | Routes without login | Automated test over the routing table | Only `/api/auth/login` and `/api/health` are anonymous |
 | SQL injection | Search for raw SQL (`FromSql`, `ExecuteSql`) | None; all queries go through EF Core |
 | Hard-coded secrets | Search of source and settings | None; `.env` is git-ignored |
@@ -123,6 +134,9 @@ Changed as a result:
 - **AI drafts had no rate limit.** They now share the Polish text limit of 30 requests a minute per address.
 - **Entity Framework logged every SQL statement at Information level.** It is now Warning, so SQL text stays out of the logs.
 - **A possible null dereference in the daily log endpoint** (`DayEndpoints`) is now guarded.
+- **Tokens survived logout and password change.** A token stayed valid for up to 8 hours after logout or a password change. Each token now carries a security stamp that is rotated on those events (see Session end). Checked live: the old token returns 401 after logout and after a change, the old password is refused, and the new one works.
+- **Vulnerable package NU1903** (`Microsoft.Bcl.Cryptography`, GHSA-jhxf-6qff-p2jg). Pinned to 10.0.16; `dotnet list package --vulnerable --include-transitive` reports none for the API and test projects.
+- **Login rate limit confirmed:** with the default of 10 per minute, requests past the limit return 429.
 - **Build warnings** (a version conflict between EF Core packages, two test asserts, and nullable mismatches) are cleared. The build has no warnings.
 - **Static files were sent with `no-store`,** so the 200 KB script was downloaded on every page load. They now revalidate with an ETag, so unchanged files return 304.
 
@@ -130,7 +144,7 @@ Still open, for you to decide:
 
 - **`AllowedHosts` is `*`.** Set it to the server's host names before the app is reachable from a network.
 - **The session token is kept in `sessionStorage`.** It is cleared when the tab closes, but any script on the page could read it. The CSP and escaping are the main defence against that.
-- **Response compression is not enabled.** Compressing HTTPS responses that mix secrets with reflected input can leak through BREACH-style attacks. Static files can be compressed safely if needed.
+- **Response compression is on for page files only.** Compressing responses that mix secrets with reflected input can leak through BREACH-style attacks, so JSON API replies are excluded. Page files hold no secrets.
 - **The workflow text column is not encrypted** (see Known limits).
 - **Server-side requests to admin-entered addresses.** The AI page makes the server call the address an administrator enters. Addresses are limited to http and https, no link-local addresses, and no credentials in the URL. Restrict the server's outbound network to the hosts you use.
 - **This is not a penetration test.** The automated tests cover known classes of problem. A VAPT is still required (see the checklist below).

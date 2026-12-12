@@ -9,6 +9,8 @@ public static class LeadBriefing
 {
     public const string Pass = "pass";
     public const string Fail = "fail";
+    // Nothing in the data for this check, so it cannot pass or fail. Shown as "No data", never as "In place".
+    public const string NoData = "no-data";
     public const string NotTracked = "not-tracked";
     public const string ByDesign = "by-design";
 
@@ -171,7 +173,8 @@ public static class LeadBriefing
             if (tests.Any(t => t.Status != TestStatus.NotRun && (t.TestedBy is null || t.TestedAt is null)))
                 qaGaps.Add($"{i.Title}: test result without tester or date");
         }
-        checks.Add(new Check(5, "QA has actual test cases and test evidence", Status(qaGaps), qaGaps));
+        var qaScope = scoped.Count(i => i.Status is ItemStatus.ReadyForTest or ItemStatus.InTest or ItemStatus.Fixed or ItemStatus.Done);
+        checks.Add(new Check(5, "QA has actual test cases and test evidence", qaScope == 0 ? NoData : Status(qaGaps), qaGaps));
 
         // 6. Production releases follow formal change management: pre-production testing, user acceptance and approval
         // by someone other than the developer, all recorded before the release went out.
@@ -184,7 +187,8 @@ public static class LeadBriefing
             if (!Has(r.ItemId, WorkflowKinds.PreProduction)) changeGaps.Add($"{title}: released without pre-production testing");
             if (!Has(r.ItemId, WorkflowKinds.UserAcceptance)) changeGaps.Add($"{title}: released without user acceptance");
         }
-        checks.Add(new Check(6, "Production releases follow formal change management", Status(changeGaps), changeGaps));
+        var released = releases.Count(r => r.ReleasedAt is not null);
+        checks.Add(new Check(6, "Production releases follow formal change management", released == 0 ? NoData : Status(changeGaps), changeGaps));
 
         // 7. Customers are notified before each release, and each release has a post-production check.
         var notifyGaps = new List<string>();
@@ -194,12 +198,12 @@ public static class LeadBriefing
             if (r.CustomerNotifiedAt is null) notifyGaps.Add($"{title}: released without customer notification");
             if (r.PostCheckedAt is null) notifyGaps.Add($"{title}: no post-production check recorded");
         }
-        checks.Add(new Check(7, "Customer notification and pre- and post-production checks are recorded for every release", Status(notifyGaps), notifyGaps));
+        checks.Add(new Check(7, "Customer notification and pre- and post-production checks are recorded for every release", released == 0 ? NoData : Status(notifyGaps), notifyGaps));
 
         // 8. Every production release has a rollback plan that has been tested.
         var rollbackGaps = releases.Where(r => r.ReleasedAt is not null && (string.IsNullOrWhiteSpace(r.RollbackPlan) || !r.RollbackTested))
             .Select(r => $"{TitleOf(r.ItemId)}: released without a tested rollback plan").ToList();
-        checks.Add(new Check(8, "Production deployments have a tested rollback arrangement", Status(rollbackGaps), rollbackGaps));
+        checks.Add(new Check(8, "Production deployments have a tested rollback arrangement", released == 0 ? NoData : Status(rollbackGaps), rollbackGaps));
 
         // 9. PII is protected by encryption and access controls. These are enforced in the code.
         checks.Add(new Check(9, "PII is protected by encryption and access controls", ByDesign,

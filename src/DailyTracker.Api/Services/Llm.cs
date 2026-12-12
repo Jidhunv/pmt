@@ -15,6 +15,7 @@ public static class LlmProviders
     public const string OpenAi = "openai";
     public const string Anthropic = "anthropic";
     public const string Gemini = "gemini";
+    public const string OpenRouter = "openrouter";
     public const string Ifm = "ifm";
 
     public sealed record Info(string Key, string Label, string DefaultBaseUrl, string DefaultModel, bool NeedsKey);
@@ -25,6 +26,7 @@ public static class LlmProviders
         new(OpenAi, "OpenAI GPT", "https://api.openai.com", "", true),
         new(Anthropic, "Anthropic Claude", "https://api.anthropic.com", "claude-haiku-5-5", true),
         new(Gemini, "Google Gemini", "https://generativelanguage.googleapis.com", "", true),
+        new(OpenRouter, "OpenRouter (one key, many models)", "https://openrouter.ai/api", "openai/gpt-4o-mini", true),
         new(Ifm, "IFM (OpenAI-compatible endpoint)", "", "", false),
     ];
 
@@ -120,7 +122,7 @@ public sealed class LlmClient(HttpClient http, ILogger<LlmClient> logger)
         switch (c.Provider)
         {
             case LlmProviders.Ollama:
-                return Post($"{baseUrl}/api/chat", new
+                return WithBearer(Post($"{baseUrl}/api/chat", new
                 {
                     model = c.Model,
                     stream = false,
@@ -128,8 +130,9 @@ public sealed class LlmClient(HttpClient http, ILogger<LlmClient> logger)
                     keep_alive = "30m", // loading the model takes far longer than using it
                     options = new { temperature = 0.2, num_predict = maxTokens },
                     messages = new object[] { new { role = "system", content = system }, new { role = "user", content = user } },
-                });
+                }), c.ApiKey); // the key is optional: only for an Ollama server behind a password proxy
 
+            case LlmProviders.OpenRouter:
             case LlmProviders.OpenAi:
                 return WithBearer(Post($"{baseUrl}/v1/chat/completions", new
                 {
@@ -196,6 +199,7 @@ public sealed class LlmClient(HttpClient http, ILogger<LlmClient> logger)
                 cutOff = root.TryGetProperty("done_reason", out var done) && done.GetString() == "length";
                 return root.GetProperty("message").GetProperty("content").GetString() ?? "";
 
+            case LlmProviders.OpenRouter:
             case LlmProviders.OpenAi:
             case LlmProviders.Ifm:
             {
@@ -235,7 +239,9 @@ public interface ILlmConfigSource
 // What is stored for the AI models page. The key is stored encrypted, never in clear.
 public sealed record AiSettingsDoc(string Provider, bool AllowCloud, Dictionary<string, AiProviderSettings> Providers, DateTimeOffset UpdatedAt);
 
-public sealed record AiProviderSettings(string Model, string BaseUrl, string ApiKeyEnc);
+// KeySetAt and KeyLast4 record when the key was last set and its last four characters, so rotation can be tracked.
+// The key itself is only ever stored encrypted.
+public sealed record AiProviderSettings(string Model, string BaseUrl, string ApiKeyEnc, DateTimeOffset? KeySetAt = null, string KeyLast4 = "");
 
 public sealed class DbLlmConfigSource(AppDbContext db, FieldCipher cipher, AppSettings settings) : ILlmConfigSource
 {

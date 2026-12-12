@@ -22,7 +22,7 @@ public class HierarchyAndAiTests(AppFixture app) : IClassFixture<AppFixture>
 
     private static async Task<string> ProjectAsync(HttpClient admin)
     {
-        var r = await admin.PostAsJsonAsync("/api/projects", new { name = "Hierarchy " + Guid.NewGuid().ToString("N")[..6] });
+        var r = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Hierarchy " + Guid.NewGuid().ToString("N")[..6] });
         r.EnsureSuccessStatusCode();
         return IdOf(await r.Content.ReadAsStringAsync());
     }
@@ -41,8 +41,8 @@ public class HierarchyAndAiTests(AppFixture app) : IClassFixture<AppFixture>
         var project = await ProjectAsync(admin);
 
         var epic = await ItemAsync(admin, new { type = "epic", title = "Billing module", projectId = project });
-        var story = await ItemAsync(admin, new { type = "feature", title = "Invoice export", projectId = project, parentId = epic });
-        var subtask = await ItemAsync(admin, new { type = "subtask", title = "CSV column order", projectId = project, parentId = story });
+        var story = await ItemAsync(admin, new { type = "feature", estimateMinutes = 60, title = "Invoice export", projectId = project, parentId = epic });
+        var subtask = await ItemAsync(admin, new { type = "subtask", title = "CSV column order", startDate = "2026-01-05", dueDate = "2026-01-06", projectId = project, parentId = story });
 
         var child = JsonDocument.Parse(await (await admin.GetAsync($"/api/items/{subtask}")).Content.ReadAsStringAsync()).RootElement.GetProperty("item");
         Assert.Equal("subtask", child.GetProperty("type").GetString());
@@ -55,16 +55,16 @@ public class HierarchyAndAiTests(AppFixture app) : IClassFixture<AppFixture>
         using var admin = await AdminAsync();
         var project = await ProjectAsync(admin);
         var epic = await ItemAsync(admin, new { type = "epic", title = "Search module", projectId = project });
-        var story = await ItemAsync(admin, new { type = "feature", title = "Fare search", projectId = project, parentId = epic });
+        var story = await ItemAsync(admin, new { type = "feature", estimateMinutes = 60, title = "Fare search", projectId = project, parentId = epic });
         var bug = await ItemAsync(admin, new { type = "bug", title = "Search times out", projectId = project, parentId = story, severity = "high" });
 
         // A subtask needs a parent.
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "subtask", title = "Loose", projectId = project })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "subtask", title = "Loose", startDate = "2026-01-05", dueDate = "2026-01-06", projectId = project })).StatusCode);
         // A subtask cannot sit under an epic or a bug.
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "subtask", title = "Under epic", projectId = project, parentId = epic })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "subtask", title = "Under bug", projectId = project, parentId = bug })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "subtask", title = "Under epic", startDate = "2026-01-05", dueDate = "2026-01-06", projectId = project, parentId = epic })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "subtask", title = "Under bug", startDate = "2026-01-05", dueDate = "2026-01-06", projectId = project, parentId = bug })).StatusCode);
         // A story can only sit under an epic.
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "feature", title = "Under story", projectId = project, parentId = story })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title = "Under story", projectId = project, parentId = story })).StatusCode);
         // An epic and an announcement stand alone.
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "epic", title = "Nested epic", projectId = project, parentId = epic })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/items", new { type = "announcement", title = "Nested news", projectId = project, parentId = story })).StatusCode);
@@ -138,7 +138,7 @@ public class HierarchyAndAiTests(AppFixture app) : IClassFixture<AppFixture>
     {
         using var admin = await AdminAsync();
         var project = await ProjectAsync(admin);
-        await ItemAsync(admin, new { type = "feature", title = "Forecast story", projectId = project, reason = "r", fixNeeded = "f" });
+        await ItemAsync(admin, new { type = "feature", estimateMinutes = 60, title = "Forecast story", projectId = project, reason = "r", fixNeeded = "f" });
 
         var r = await admin.GetAsync($"/api/projects/{project}/forecast");
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
@@ -165,7 +165,7 @@ public class HierarchyAndAiTests(AppFixture app) : IClassFixture<AppFixture>
         // what must not happen is a crash or a draft saved without the person accepting it.
         using var admin = await AdminAsync();
         var project = await ProjectAsync(admin);
-        var id = await ItemAsync(admin, new { type = "feature", title = "Draft target", projectId = project, reason = "r", fixNeeded = "f" });
+        var id = await ItemAsync(admin, new { type = "feature", estimateMinutes = 60, title = "Draft target", projectId = project, reason = "r", fixNeeded = "f" });
 
         var r = await admin.PostAsync($"/api/ai/items/{id}/business-case", null);
         Assert.Contains(r.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable });
