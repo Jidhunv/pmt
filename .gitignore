@@ -10,3 +10,6 @@ obj/
 # Publish output (build artifacts, not source)
 publish/
 out/
+
+# Test run output
+tests/DailyTracker.Tests/TestResults/
