@@ -235,12 +235,23 @@ public static class WorkEndpoints
         if (!string.IsNullOrEmpty(req.Priority) && !ItemPriorities.All.Contains(req.Priority))
             return Results.BadRequest(new { error = "Unknown priority." });
 
-        if (type == ItemTypes.Task && req.ProjectId is null)
-            return Results.BadRequest(new { error = "Choose a project for this task." });
+        if (type is ItemTypes.Task or ItemTypes.Spike or ItemTypes.TechDebt && req.ProjectId is null)
+            return Results.BadRequest(new { error = type == ItemTypes.Task ? "Choose a project for this task." : "Choose a project for this item." });
         if (req.ProjectId is { } pid && !await db.Projects.AnyAsync(p => p.Id == pid))
             return Results.BadRequest(new { error = "Project not found." });
         if (req.StageId is { } sid && !await db.Stages.AnyAsync(s => s.Id == sid && s.ProjectId == req.ProjectId))
             return Results.BadRequest(new { error = "That stage does not belong to this project." });
+        // The written case a standard item needs: a feature says how everyone knows it is finished; a bug says how to see it.
+        if (type == ItemTypes.Feature && string.IsNullOrWhiteSpace(req.AcceptanceCriteria))
+            return Results.BadRequest(new { error = "Acceptance criteria are needed for a feature." });
+        if (type == ItemTypes.Bug)
+        {
+            if (req.ParentId is null)
+                return Results.BadRequest(new { error = "Choose the feature this bug is in. Every bug belongs to a feature." });
+            if (new[] { req.StepsToReproduce, req.ExpectedResult, req.ActualResult, req.Environment }.Any(string.IsNullOrWhiteSpace))
+                return Results.BadRequest(new { error = "A bug needs its steps to reproduce, the expected and actual results, and the environment." });
+        }
+
         // Bugs and enhancements attach to a feature. The feature's column then shows them.
         if ((type is ItemTypes.Bug or ItemTypes.Enhancement) && req.ParentId is { } parent)
         {
@@ -257,9 +268,10 @@ public static class WorkEndpoints
         if (type is ItemTypes.Feature or ItemTypes.Subtask && req.ParentId is { } above)
         {
             var parentItem = await db.Items.FirstOrDefaultAsync(i => i.Id == above);
-            var allowedParents = type == ItemTypes.Feature ? new[] { ItemTypes.Epic } : new[] { ItemTypes.Feature, ItemTypes.Task };
+            var allowedParents = type == ItemTypes.Feature ? new[] { ItemTypes.Epic }
+                : new[] { ItemTypes.Feature, ItemTypes.Bug, ItemTypes.Task, ItemTypes.Spike, ItemTypes.TechDebt };
             if (parentItem is null || !allowedParents.Contains(parentItem.Type))
-                return Results.BadRequest(new { error = type == ItemTypes.Feature ? "A story can only belong to an epic." : "A subtask can only belong to a story or a task." });
+                return Results.BadRequest(new { error = type == ItemTypes.Feature ? "A story can only belong to an epic." : "A subtask can only belong to a feature, a bug, a task, a spike or tech debt." });
         }
 
         // Assigning someone other than yourself needs the assign permission.

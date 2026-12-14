@@ -58,11 +58,11 @@ public class HoursHealthTests(AppFixture app) : IClassFixture<AppFixture>
         var project = await Json(await admin.PostAsJsonAsync("/api/projects", new { name = "Hours " + Guid.NewGuid().ToString("N")[..6], productId, plannedHours = 10 }));
         var projectId = project.GetProperty("id").GetString();
 
-        var noEstimate = await admin.PostAsJsonAsync("/api/items", new { type = "feature", title = "No estimate", projectId });
+        var noEstimate = await admin.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", title = "No estimate", projectId });
         Assert.Equal(HttpStatusCode.BadRequest, noEstimate.StatusCode);
         Assert.Contains("hours to build", await noEstimate.Content.ReadAsStringAsync());
 
-        var withEstimate = await admin.PostAsJsonAsync("/api/items", new { type = "feature", title = "With estimate", projectId, estimateMinutes = 60 });
+        var withEstimate = await admin.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", title = "With estimate", projectId, estimateMinutes = 60 });
         Assert.Equal(HttpStatusCode.Created, withEstimate.StatusCode);
     }
 
@@ -81,7 +81,7 @@ public class HoursHealthTests(AppFixture app) : IClassFixture<AppFixture>
         // One feature of two hours: planned becomes ten plus two = twelve hours.
         var feature = await Json(await admin.PostAsJsonAsync("/api/items", new
         {
-            type = "feature", title = "Build it", projectId, estimateMinutes = 120,
+            type = "feature", acceptanceCriteria = "Done when the owner agrees.", title = "Build it", projectId, estimateMinutes = 120,
             assigneeIds = new[] { devId, testerId }, startDate = "2026-01-05", dueDate = "2099-01-06",
         }));
         var itemId = feature.GetProperty("id").GetString();

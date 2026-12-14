@@ -313,9 +313,12 @@ public static class ItemTypes
     public const string Epic = "epic";                // the bigger picture of a module; holds stories
     public const string Subtask = "subtask";          // a piece of a story or a task
     public const string Announcement = "announcement"; // news to the team or client; no build work
+    public const string Spike = "spike";               // time-boxed research that answers a question and makes a decision
+    public const string TechDebt = "tech_debt";        // refactoring or cleanup with a clear payoff for the team
 
     // The hierarchy: an epic holds stories (features); a story sits under an epic and holds subtasks, tasks and bugs.
-    public static readonly string[] All = [Feature, Bug, Task, Enhancement, Epic, Subtask, Announcement];
+    // Spikes and tech debt are work items of their own, like tasks: they belong to a project and can hold subtasks.
+    public static readonly string[] All = [Feature, Bug, Task, Enhancement, Epic, Subtask, Announcement, Spike, TechDebt];
 }
 
 // The agile life cycle of a feature, bug, enhancement or task, in order:

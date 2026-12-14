@@ -596,7 +596,7 @@ logoutBtn.onclick = async () => {
 const PAGES = [
   { key: 'home', label: 'Dashboard', group: 'My work', show: () => !isCustomer() },
   { key: 'day', label: 'My day', group: 'My work', show: () => can('log.work') && !isCustomer() },
-  { key: 'tasks', label: 'Tasks', group: 'My work', show: () => can('team.view') },
+  { key: 'tasks', label: 'Backlog', group: 'My work', show: () => can('team.view') },
   { key: 'projects', label: 'Projects', group: 'Projects', show: () => can('team.view') },
   { key: 'work', label: 'Features & bugs', group: 'Work', show: () => can('team.view') },
   { key: 'sprints', label: 'Sprints', group: 'Work', show: () => can('team.view') },
@@ -835,7 +835,7 @@ async function moneyPanel() {
   const c = await api('GET', '/api/admin/project-cost');
   const bleeding = c.projects.filter(p => p.status === 'bleeding');
   return `<section class="card">
-    <div class="row between"><h2>Money and hours</h2><span class="muted">Total ${costMoney(c.totalCost)}</span></div>
+    <div class="row between"><h2>Project Cost</h2><span class="muted">Total ${costMoney(c.totalCost)}</span></div>
     <p>${bleeding.length ? tag(`${bleeding.length} of ${c.projects.length} projects bleeding`, 'bad') : tag('No project is bleeding', 'ok')}</p>
     ${bleeding.length ? `<ul class="plain">${bleeding.slice(0, 5).map(p => `<li>${esc(p.name)} <span class="muted">${p.actualHours} h spent of ${p.plannedHours} h planned</span></li>`).join('')}</ul>` : ''}
     <p class="muted small">Only you see money. The full table is under <a href="#/users">Users</a>.</p>
@@ -939,14 +939,14 @@ function dayPicker(date, page) {
   return `<label class="row"><span class="lbl">Day</span><input type="date" class="auto" value="${esc(date)}" data-day="${esc(page)}"></label>`;
 }
 
-// ---------- Tasks: assign to one or several people, see who has what ----------
-// Tasks: the same filters as the sheet (client, project, person, stage, dates, words), with the tabs on top of them.
-// The filters live in the address, so a filtered list can be bookmarked or sent on.
+// ---------- Backlog: every pending item, of any type, with who has it ----------
+// The Backlog page lists all work that is not finished yet: the same filters as the sheet, with the tabs on top.
+// New work is added from the Work menu. The filters live in the address, so a filtered list can be bookmarked or sent on.
 async function viewTasks(_, params) {
-  const labels = { open: 'Open', mine: 'Assigned to me', assigned: 'I assigned', overdue: 'Overdue', aside: 'Kept aside', done: 'Done' };
+  const labels = { open: 'Pending', mine: 'Assigned to me', assigned: 'I assigned', overdue: 'Overdue', aside: 'Kept aside', done: 'Done' };
   const show = Object.hasOwn(labels, params.get('show')) ? params.get('show') : 'open';
   const f = { client: '', project: '', person: '', type: '', stage: '', when: '', by: 'planned', from: '', to: '', q: '', ...Object.fromEntries(params) };
-  const matching = items.filter(i => ['task', 'subtask'].includes(i.type) && sheetMatch(i, f));
+  const matching = items.filter(i => sheetMatch(i, f));
   const view = {
     open: matching.filter(i => !isResolved(i)),
     mine: matching.filter(i => i.assignees.some(a => a.userId === me.id) && !isResolved(i)),
@@ -960,11 +960,10 @@ async function viewTasks(_, params) {
   sprintsCache = (await api('GET', '/api/sprints')).sprints;
 
   const address = change => filterAddress('tasks', { ...f, show, ...change });
-  app.innerHTML = pageHead('Tasks', 'Everyone can see who has each task, when it was assigned, and by whom. A task can have several people.') + `
-    ${sheetFilterForm(f, [['task', 'Tasks'], ['subtask', 'Subtasks']], address({ client: '', project: '', person: '', type: '', stage: '', when: '', from: '', to: '', q: '' }), { types: 'Tasks and subtasks', stage: 'Any stage' })}
+  app.innerHTML = pageHead('Backlog', 'Every pending item: features, bugs, enhancements, tasks, spikes, tech debt and announcements. Everyone can see who has each one. New work is added from the Work menu.') + `
+    ${sheetFilterForm(f, [['feature', 'Features'], ['bug', 'Bugs'], ['enhancement', 'Enhancements'], ['task', 'Tasks'], ['subtask', 'Subtasks'], ['spike', 'Spikes'], ['tech_debt', 'Tech debt'], ['announcement', 'Announcements'], ['epic', 'Epics']], address({ client: '', project: '', person: '', type: '', stage: '', when: '', from: '', to: '', q: '' }), { types: 'Any type', stage: 'Any stage' })}
     <div class="tabs">${Object.entries(labels).map(([k, l]) => `<a href="${esc(address({ show: k }))}" class="${k === show ? 'on' : ''}">${l} (${inTab(view[k]).length})</a>`).join('')}</div>
-    <div class="actions page-actions">${newButton('task', 'New task')}</div>
-    ${card(`${labels[show]} (${rows.length})`, rows.length ? workTable(rows) : empty('No tasks match these filters.'))}`;
+    ${card(`${labels[show]} (${rows.length})`, rows.length ? workTable(rows) : empty('No items match these filters.'))}`;
 
   bindCommon();
   bindSheet(address);
@@ -1261,10 +1260,20 @@ function briefView(item) {
     `<h3>${esc(label)}</h3><div class="prose">${esc(item[key])}</div>`).join('');
 }
 
+// The fields each type must fill in. A feature needs acceptance criteria; a bug needs its steps, the expected and actual
+// results and where it was seen. The server checks the same rules.
+const REQUIRED_BRIEF = {
+  feature: ['acceptanceCriteria'],
+  bug: ['stepsToReproduce', 'expectedResult', 'actualResult', 'environment'],
+};
+// Announcements are news: the description says it all, so they get none of the build fields.
+const NO_BRIEF = ['task', 'announcement'];
+
 function briefFields(type, item = {}) {
-  if (type === 'task') return '';
+  if (NO_BRIEF.includes(type)) return '';
+  const required = REQUIRED_BRIEF[type] ?? [];
   return BRIEF.filter(([, , , only]) => !only || only === type).map(([key, label, help]) =>
-    field(label, `<textarea name="${key}" rows="2" maxlength="5000" data-voice>${esc(item[key] || '')}</textarea>`, help)).join('');
+    field(label, `<textarea name="${key}" rows="2" maxlength="5000" data-voice ${required.includes(key) ? 'required' : ''}>${esc(item[key] || '')}</textarea>`, help)).join('');
 }
 
 const briefValues = (d, type) => Object.fromEntries(
@@ -1827,6 +1836,8 @@ async function viewProject(id, params) {
   // Tests, reminders, the workflow check, features, products and payments for this project.
   const delivery = await deliveryData(id);
   const lifecycle = await api('GET', '/api/lifecycle');
+  // The sprints of every project, so the project's backlog can move work into one.
+  sprintsCache = (await api('GET', '/api/sprints')).sprints;
   const projectItems = items.filter(i => i.projectId === id);
   // Costs are only fetched for people allowed to see them.
   const costs = can('costs.manage') ? await api('GET', `/api/projects/${id}/costs`) : null;
@@ -1866,6 +1877,7 @@ async function viewProject(id, params) {
   bindCommon();
   bindDelivery(id, delivery);
   bindLifecycle();
+  bindSprintMoves(app);
   bindBoard();
   bindDocument(id);
   bindProjectForms(id, detail);
@@ -2308,9 +2320,14 @@ async function viewSprints(_, params) {
       catch (err) { toast(err.message); }
     };
   }
-  $$('[data-to-sprint]').forEach(sel => {
+  bindSprintMoves(app);
+}
+
+// A "Sprint" choice on a row of work: picking a sprint moves the item into it; "Keep in backlog" takes it out.
+function bindSprintMoves(root = app) {
+  $$('[data-to-sprint]', root).forEach(sel => {
     sel.onchange = async () => {
-      try { await api('PATCH', `/api/items/${sel.dataset.toSprint}`, { sprintId: sel.value || null, clearSprint: !sel.value }); toast('Moved'); await refresh(); }
+      try { await api('PATCH', `/api/items/${sel.dataset.toSprint}`, { sprintId: sel.value || null, clearSprint: !sel.value }); toast(sel.value ? 'Added to the sprint' : 'Kept in the backlog'); await refresh(); }
       catch (err) { toast(err.message); }
     };
   });
@@ -2351,7 +2368,7 @@ function backlogTable(list, sprints) {
 
 // ---------- Features and bugs ----------
 // Labels for the work types. A feature is the unit that is built, under an epic.
-const TYPE_LABEL = { epic: 'Epic', feature: 'Feature', bug: 'Bug', enhancement: 'Enhancement', task: 'Task', subtask: 'Subtask', announcement: 'Announcement' };
+const TYPE_LABEL = { epic: 'Epic', feature: 'Feature', bug: 'Bug', enhancement: 'Enhancement', task: 'Task', subtask: 'Subtask', announcement: 'Announcement', spike: 'Spike', tech_debt: 'Tech debt' };
 
 // Epics as a table, with the number of features under each.
 function epicRows(epics, features) {
@@ -2477,7 +2494,7 @@ async function viewSearch(_, params) {
   const status = params.get('status') || '';
   const query = new URLSearchParams({ ...(q ? { q } : {}), ...(type ? { type } : {}), ...(status ? { status } : {}) });
   const r = await api('GET', `/api/items/search?${query}`);
-  const typeOptions = [['epic', 'Epic'], ['feature', 'Feature'], ['subtask', 'Subtask'], ['bug', 'Bug'], ['enhancement', 'Enhancement'], ['announcement', 'Announcement'], ['task', 'Task']];
+  const typeOptions = [['epic', 'Epic'], ['feature', 'Feature'], ['subtask', 'Subtask'], ['bug', 'Bug'], ['enhancement', 'Enhancement'], ['announcement', 'Announcement'], ['task', 'Task'], ['spike', 'Spike'], ['tech_debt', 'Tech debt']];
   const statusOptions = STAGES;
   app.innerHTML = pageHead('Search items', 'Find any feature, bug, enhancement or task by its title, details, acceptance criteria or steps.') + `
     <section class="card">

@@ -47,7 +47,7 @@ public class HoursPermissionTests(AppFixture app) : IClassFixture<AppFixture>
         var manager = await SignedInAs("manager");
         var projectId = await NewProjectId(manager);
 
-        var feature = await manager.PostAsJsonAsync("/api/items", new { type = "feature", title = "Manager feature", projectId, estimateMinutes = 480 });
+        var feature = await manager.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", title = "Manager feature", projectId, estimateMinutes = 480 });
         Assert.True(feature.IsSuccessStatusCode, await feature.Content.ReadAsStringAsync());
 
         var task = await manager.PostAsJsonAsync("/api/items", new { type = "task", title = "Manager task", projectId, startDate = "2026-12-01", dueDate = "2026-12-05", estimateMinutes = 60 });
@@ -59,7 +59,7 @@ public class HoursPermissionTests(AppFixture app) : IClassFixture<AppFixture>
     {
         var member = await SignedInAs("member");
         var projectId = await NewProjectId(await SignedInAs("manager"));
-        var feature = await member.PostAsJsonAsync("/api/items", new { type = "feature", title = "Member feature", projectId, estimateMinutes = 480 });
+        var feature = await member.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", title = "Member feature", projectId, estimateMinutes = 480 });
         Assert.Equal(HttpStatusCode.Forbidden, feature.StatusCode);
     }
 }

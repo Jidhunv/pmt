@@ -7,7 +7,25 @@ const STAGE_ORDER = STAGES.map(s => s[0]);
 const isResolved = i => ['fixed', 'done'].includes(i.status);
 const isMine = i => i.assignees.some(a => a.userId === me.id);
 const isLate = i => !!i.dueDate && i.dueDate < today() && !isResolved(i);
-const WORK_TYPES = ['feature', 'bug', 'enhancement', 'task', 'subtask']; // things people build, test and deliver
+const WORK_TYPES = ['feature', 'bug', 'enhancement', 'task', 'subtask', 'spike', 'tech_debt']; // things people build, test and deliver
+
+// Starting text for the types that have a standard shape. The person edits it; nothing is saved until they press Create.
+// What a subtask can belong to (the server checks the same list).
+const SUBTASK_PARENTS = ['feature', 'bug', 'task', 'spike', 'tech_debt'];
+
+// Types that must belong to a project (the server checks the same list).
+const PROJECT_ITEM_TYPES = ['task', 'subtask', 'spike', 'tech_debt'];
+
+const ITEM_TEMPLATES = {
+  spike: {
+    title: 'Spike: what do we need to find out?',
+    description: 'Question to answer:\n\nTime-box (for example 2 days, 16 hours at most):\n\nAcceptance criteria:\n- Options tested in a sandbox or prototype\n- Comparison written up (cost, reliability, effort)\n- Recommendation made to the tech lead\n- Follow-up stories created in the backlog',
+  },
+  tech_debt: {
+    title: 'Refactor: what should be cleaned up?',
+    description: 'Why it matters (impact on users, speed or delivery):\n\nAcceptance criteria:\n- Existing behaviour and API stay the same\n- Tests cover the changed code\n- Measured improvement, if it is about speed',
+  },
+};
 let itemsAt = Date.now();     // when the items were loaded, so running timers keep counting from there
 
 // ---------- Icons ----------
@@ -661,20 +679,20 @@ function newItemDialog(type, { projectId = '', parentId = '', additional = false
   // An additional feature can extend anything already built for the same product, in this project or another.
   const earlier = features.filter(f => here(f) || (product && projects.find(p => p.id === f.projectId)?.productId === product));
   const parentField = {
-    bug: () => field('Which feature is it in?', `<select name="parentId">${opts(choices(features.filter(here)), parentId, 'Not sure yet')}</select>`),
+    bug: () => field('Which feature is it in?', `<select name="parentId" required>${opts(choices(features.filter(here)), parentId, 'Choose the feature')}</select>`, 'Every bug belongs to a feature.'),
     enhancement: () => field('Which feature does it improve?', `<select name="parentId">${opts(choices(features.filter(here)), parentId, 'Not sure yet')}</select>`),
     feature: () => additional
       ? field('Builds on which earlier feature?', `<select name="buildsOnId">${opts(earlier.map(i => [i.id, `${i.title} (${projectName(i.projectId)})`]), parentId, 'None in particular')}</select>`)
       : field('Epic (optional)', `<select name="parentId">${opts(choices(items.filter(i => i.type === 'epic' && here(i))), parentId, 'No epic')}</select>`),
-    subtask: () => field('Part of', `<select name="parentId" required>${opts(choices(items.filter(i => ['feature', 'task'].includes(i.type) && here(i))), parentId, 'Choose a feature or task')}</select>`),
+    subtask: () => field('Part of', `<select name="parentId" required>${opts(choices(items.filter(i => SUBTASK_PARENTS.includes(i.type) && here(i))), parentId, 'Choose a feature, bug, task, spike or tech debt')}</select>`),
   }[type];
 
   const dlg = openModal(`New ${label}`, `
-    ${field('Title', `<input name="title" required maxlength="200" placeholder="${type === 'bug' ? 'What went wrong?' : type === 'announcement' ? 'What is the news?' : 'What needs doing?'}">`)}
+    ${field('Title', `<input name="title" required maxlength="200" placeholder="${esc(ITEM_TEMPLATES[type]?.title ?? (type === 'bug' ? 'What went wrong?' : type === 'announcement' ? 'What is the news?' : 'What needs doing?'))}">`)}
     <div class="grid2">
-      ${field('Project', `<select name="projectId" required>${opts(projects.map(p => [p.id, p.name]), projectId, 'Choose a project')}</select>`, type === 'task' ? 'Every task belongs to a project.' : '')}
+      ${field('Project', `<select name="projectId" required>${opts(projects.map(p => [p.id, p.name]), projectId, 'Choose a project')}</select>`, PROJECT_ITEM_TYPES.includes(type) ? 'Every task, spike and tech debt item belongs to a project. Leave it in the backlog, or give it a sprint later.' : '')}
       ${parentField ? parentField() : ''}
-      ${type === 'bug' ? field('How bad is it?', `<select name="severity">${opts(SEVERITY.map(s => [s, s]), 'medium')}</select>`) : ''}
+      ${type === 'bug' ? field('How bad is it?', `<select name="severity" required>${opts(SEVERITY.map(s => [s, s]), '', 'Choose how bad it is')}</select>`) : ''}
     </div>
     <div class="grid2">
       ${field('From date', `<input type="date" name="startDate" value="${today()}" ${timed ? 'required' : ''}>`)}
@@ -682,14 +700,19 @@ function newItemDialog(type, { projectId = '', parentId = '', additional = false
       ${estimateField(null, buildsHours, type)}
       ${timed ? field('Who will do it?', assigneeDropdown(['task', 'subtask'].includes(type) ? [me.id] : []), ['task', 'subtask'].includes(type) ? '' : 'Leave it empty to assign it later from the sheet.') : ''}
     </div>
-    ${field('Details', '<textarea name="description" rows="3" maxlength="5000" data-voice></textarea>')}
+    ${field('Description', `<textarea name="description" required rows="${ITEM_TEMPLATES[type] ? 8 : 3}" maxlength="5000" data-voice>${esc(ITEM_TEMPLATES[type]?.description ?? '')}</textarea>`, 'Every item needs a description.')}
     ${field('Files (optional)', `<input type="file" name="files" multiple accept="${FILE_ACCEPT}">`, `Screenshots or documents. ${FILE_LIMIT}`)}
-    ${type === 'task' || type === 'subtask' ? '' : `<details><summary>More details</summary><div class="stack">
+    ${type === 'task' || type === 'subtask' ? '' : `<details ${REQUIRED_BRIEF[type] ? 'open' : ''}><summary>More details</summary><div class="stack">
       ${field('Priority', `<select name="priority">${opts(PRIORITY.map(p => [p, p]), '', 'Not set')}</select>`)}
       <label class="check"><input type="checkbox" name="requestedByClient"> The client asked for this</label>${briefFields(type)}</div></details>`}`,
     'Create', async (d, form) => {
       if (!String(d.title ?? '').trim()) throw new Error('Give it a title. Every item needs one.');
-      if (['task', 'subtask'].includes(type) && !d.projectId) throw new Error('Choose a project. Every task belongs to a project.');
+      if (!String(d.description ?? '').trim()) throw new Error('Describe it. Every item needs a description.');
+      if (type === 'bug' && !d.parentId) throw new Error('Choose the feature this bug is in. Every bug belongs to a feature.');
+      if (type === 'bug' && !d.severity) throw new Error('Choose how bad the bug is.');
+      const missingBrief = (REQUIRED_BRIEF[type] ?? []).find(key => !String(d[key] ?? '').trim());
+      if (missingBrief) throw new Error(`Fill in "${BRIEF.find(([key]) => key === missingBrief)[1]}". A ${type} needs it.`);
+      if (PROJECT_ITEM_TYPES.includes(type) && !d.projectId) throw new Error('Choose a project. Every task, spike and tech debt item belongs to a project.');
       const canSetHours = canSetEstimate(type);
       if (!canSetHours && (buildsHours || timed)) throw new Error('Only the supervisor can set the hours for this item.');
       const estimateMinutes = canSetHours ? readEstimate(d) : 0;
@@ -713,9 +736,9 @@ function newItemDialog(type, { projectId = '', parentId = '', additional = false
   if (projectPick && parentPick && ['bug', 'enhancement', 'subtask'].includes(type)) {
     projectPick.onchange = () => {
       const pid = projectPick.value;
-      const pool = type === 'subtask' ? items.filter(i => ['feature', 'task'].includes(i.type)) : features;
+      const pool = type === 'subtask' ? items.filter(i => SUBTASK_PARENTS.includes(i.type)) : features;
       parentPick.innerHTML = opts(pool.filter(i => !pid || i.projectId === pid)
-        .map(i => [i.id, pid ? i.title : `${i.title} (${projectName(i.projectId)})`]), '', type === 'subtask' ? 'Choose a feature or task' : 'Not sure yet');
+        .map(i => [i.id, pid ? i.title : `${i.title} (${projectName(i.projectId)})`]), '', type === 'subtask' ? 'Choose a feature, bug, task, spike or tech debt' : 'Choose the feature');
     };
   }
 }
@@ -753,7 +776,7 @@ function boardHtml(list, projectId) {
         ${projectId ? '' : `<small class="muted">${esc(projectName(i.projectId))}</small>`}
         <small class="${isLate(i) ? 'late' : 'muted'}">${isResolved(i) && i.fixedAt ? `Finished ${fmtDate(i.fixedAt.slice(0, 10))}` : i.dueDate ? `To ${fmtDate(i.dueDate)}${isLate(i) ? ' · overdue' : ''}` : 'No date'}</small>
         ${i.estimateMinutes ? `<small>Left ${leftClock(i)}</small>` : ''}
-        <div class="meta">${i.assignees.map(a => `<span class="person">${esc(a.name)}</span>`).join('') || '<small class="muted">Nobody yet</small>'}</div>
+        <small class="muted">${i.assignees.map(a => esc(a.name)).join(', ') || 'Nobody yet'}</small>
         <div class="card-actions">${nextButtons(i)}</div></article>`).join('') || '<p class="muted empty">Empty</p>'}</div></section>`;
   }).join('')}</div>`;
 }
@@ -874,7 +897,18 @@ function changesTab(id) {
   const of = type => items.filter(i => i.projectId === id && i.type === type);
   const block = (type, title, label) => `<section class="card"><div class="row between"><h2>${title} (${of(type).length})</h2>${newButton(type, label, `class="small" data-project="${id}"`)}</div>
     ${workTable(of(type), { feature: ['bug', 'enhancement'].includes(type), project: false })}</section>`;
-  return block('bug', 'Bugs and errors', 'Bug') + block('enhancement', 'Enhancements', 'Enhancement') + block('task', 'Tasks', 'Task') + block('announcement', 'Announcements', 'Announcement');
+  // The backlog: open work on this project that is not in a sprint yet. Items added here start in the backlog.
+  // Bugs sit under their feature, so they are not listed here, the same as the server's backlog.
+  const backlog = items.filter(i => i.projectId === id && !i.sprintId && i.type !== 'bug' && WORK_TYPES.includes(i.type) && !isResolved(i));
+  const backlogCard = `<section class="card"><div class="row between"><h2>Backlog (${backlog.length})</h2>
+      <div class="actions">${newButton('task', 'Backlog task', `class="small" data-project="${id}"`)}${newButton('spike', 'Spike', `class="small ghost" data-project="${id}"`)}${newButton('tech_debt', 'Tech debt', `class="small ghost" data-project="${id}"`)}</div></div>
+    <p class="muted">Work not yet in a sprint. Choose a sprint on a row to add it, or leave it in the backlog.</p>
+    ${backlog.length ? `<div class="scroll"><table class="work-table"><thead><tr><th>Work</th><th>Type</th><th>Estimate</th><th>Add to sprint</th></tr></thead><tbody>
+      ${backlog.map(i => `<tr><td><a href="#/item/${i.id}">${esc(i.title)}</a></td><td>${esc(TYPE_LABEL[i.type] || i.type)}</td><td>${fmtEstimate(i.estimateMinutes)}</td>
+        <td><select data-to-sprint="${i.id}" aria-label="Sprint for ${esc(i.title)}">${sprintOptions(id)}</select></td></tr>`).join('')}</tbody></table></div>`
+      : empty('The backlog is empty. Every item here is in a sprint.')}</section>`;
+  return backlogCard + block('bug', 'Bugs and errors', 'Bug') + block('enhancement', 'Enhancements', 'Enhancement') + block('task', 'Tasks', 'Task')
+    + block('spike', 'Spikes', 'Spike') + block('tech_debt', 'Tech debt', 'Tech debt') + block('announcement', 'Announcements', 'Announcement');
 }
 
 // ---------- Tabs inside a page ----------

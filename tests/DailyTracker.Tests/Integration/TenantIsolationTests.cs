@@ -65,7 +65,9 @@ public class TenantIsolationTests(AppFixture app) : IClassFixture<AppFixture>
         var bIssue = await b.PostAsJsonAsync($"/api/portal/projects/{projectB}/issues", new { text = "B-only issue text", severity = "high" });
         Assert.Equal(HttpStatusCode.Created, bIssue.StatusCode);
         var bIssueId = Str(Json(await bIssue.Content.ReadAsStringAsync()), "id");
-        var bItem = await admin.PostAsJsonAsync("/api/items", new { type = "bug", title = "B internal bug", projectId = projectB });
+        var bFeature = await admin.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", estimateMinutes = 60, title = "B feature", projectId = projectB });
+        var bFeatureId = Str(Json(await bFeature.Content.ReadAsStringAsync()), "id");
+        var bItem = await admin.PostAsJsonAsync("/api/items", new { type = "bug", stepsToReproduce = "Open the page.", expectedResult = "It loads.", actualResult = "It hangs.", environment = "Chrome", title = "B internal bug", projectId = projectB, parentId = bFeatureId });
         var bItemId = Str(Json(await bItem.Content.ReadAsStringAsync()), "id");
         (await admin.PostAsJsonAsync($"/api/projects/{projectB}/costs", new { category = "Travel", amount = 500, description = "B cost" })).EnsureSuccessStatusCode();
         (await admin.PutAsJsonAsync($"/api/projects/{projectB}/document", new { requirements = "B secret requirements", approach = "B approach" })).EnsureSuccessStatusCode();

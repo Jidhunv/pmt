@@ -61,6 +61,7 @@ public class MyDayAndTimerTests(AppFixture app) : IClassFixture<AppFixture>
         Id(await Json(await http.PostAsJsonAsync("/api/items", new
         {
             type, title, startDate = start, dueDate = due, estimateMinutes = estimate,
+            acceptanceCriteria = type == "feature" ? "Done when the owner agrees." : null,
             projectId = await ProjectAsync(),
             assigneeIds = assignee is null ? null : new[] { assignee },
         })));
@@ -461,13 +462,13 @@ public class MyDayAndTimerTests(AppFixture app) : IClassFixture<AppFixture>
     {
         using var admin = await AdminAsync();
         var project = Id(await Json(await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Product " + Guid.NewGuid().ToString("N")[..6] })));
-        var first = Id(await Json(await admin.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title = "Fare search", projectId = project })));
-        var bug = Id(await Json(await admin.PostAsJsonAsync("/api/items", new { type = "bug", title = "Slow", projectId = project, parentId = first })));
-        var added = await Json(await admin.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title = "Multi-city", projectId = project, buildsOnId = first }));
+        var first = Id(await Json(await admin.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", estimateMinutes = 60, title = "Fare search", projectId = project })));
+        var bug = Id(await Json(await admin.PostAsJsonAsync("/api/items", new { type = "bug", stepsToReproduce = "Open the page.", expectedResult = "It loads.", actualResult = "It hangs.", environment = "Chrome", title = "Slow", projectId = project, parentId = first })));
+        var added = await Json(await admin.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", estimateMinutes = 60, title = "Multi-city", projectId = project, buildsOnId = first }));
         Assert.True(added.GetProperty("isAdditional").GetBoolean());
         Assert.Equal(first, added.GetProperty("buildsOnId").GetString());
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await admin.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title = "On a bug", projectId = project, buildsOnId = bug })).StatusCode);
+            (await admin.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", estimateMinutes = 60, title = "On a bug", projectId = project, buildsOnId = bug })).StatusCode);
     }
 
     [Fact]

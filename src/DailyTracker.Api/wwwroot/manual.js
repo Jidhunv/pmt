@@ -30,7 +30,8 @@ const MANUAL_SECTIONS = [
   ['hours', 'Planned hours and project health'],
   ['client', 'Link a project to a client'],
   ['inclusions', 'Project inclusions and documents'],
-  ['report', 'Report a feature, bug or enhancement'],
+  ['report', 'Report a feature, bug, enhancement, spike or tech debt'],
+  ['types', 'Work types and the backlog'],
   ['stages', 'How work moves through its stages'],
   ['checklist', 'Developer checklist for each stage'],
   ['timers', 'Timers, My day and the two-hour check'],
@@ -68,10 +69,10 @@ async function viewManual() {
 
     <section class="card" id="manual-start"><h2>Getting started</h2>
       <ol class="plain">
-        ${manualStep(`Open the tracker in your browser. The address of this copy is <b>${esc(location.origin)}</b>. If the tracker moves to a new address, your administrator gives you the new one and it replaces this address.`)}
+        ${manualStep('Open the tracker in your browser at the address your administrator gave you. If the address changes, your administrator will send the new one.')}
         ${manualStep('Log in with the username and password you were given. Change the password from your name in the top right corner.')}
         ${manualStep('After you log in, you land on the page for your role: super admins on the Dashboard, people who manage projects on Projects, and everyone else on My day. The Dashboard is always one click away at the top.')}
-        ${manualStep('The menu at the top holds <b>My day</b>, <b>Tasks</b>, <b>Projects</b> and <b>Clients</b>, and three submenus: <b>Work</b> (features and bugs, sprints, search), <b>Reports</b> (team day, morning report, time, insights, reports) and <b>Settings</b> (users, roles, client logins, checklists, AI models, API integrations, audit trail). <b>User manual</b> is the last item. Open the submenu, then the page.')}
+        ${manualStep('The menu at the top holds <b>My day</b>, <b>Backlog</b>, <b>Projects</b> and <b>Clients</b>, and three submenus: <b>Work</b> (features, bugs, enhancements, announcements, spikes, tech debt, sprints, search), <b>Reports</b> (team day, morning report, time, insights, reports) and <b>Settings</b> (users, roles, client logins, checklists, AI models, API integrations, audit trail). <b>User manual</b> is the last item. Open the submenu, then the page.')}
         ${manualStep('Top right: the attendance timer shows how long you have been logged in today. A running work timer appears next to it. Click either one to open My day, where you start, pause and stop work.')}
         ${manualStep('Use the Dark mode or Light mode button at the top right to switch the colour theme. The first visit follows the setting of this computer.')}
       </ol>
@@ -125,7 +126,7 @@ async function viewManual() {
         ${manualStep('Spent hours are the timers of everyone on the team who works on the project.')}
         ${manualStep('A project is <b>healthy</b> while spent hours are within the plan, and <b>bleeding</b> once they go over. The bar on the project page and the Project health panel on the Dashboard show which.')}
         ${manualStep('A project with no planned hours says “No hours planned” until a manager enters them. Its spent hours are still counted.')}
-        ${manualStep('Money is never shown on a project page. Only super admins see cost, on the Dashboard and under Settings → Users.')}
+        ${manualStep('Cost is never shown on a project page. Only super admins see it, in the <b>Project Cost</b> panel on the Dashboard, and under Settings → Users.')}
       </ol>
     </section>
 
@@ -148,13 +149,29 @@ async function viewManual() {
       </ul>
     </section>
 
-    <section class="card" id="manual-report"><h2>Report a feature, bug or enhancement</h2>
+    <section class="card" id="manual-report"><h2>Report a feature, bug, enhancement, spike or tech debt</h2>
       <ol class="plain">
-        ${manualStep('Go to <b>Work</b> and choose <b>New feature</b>, <b>New bug</b> or <b>New enhancement</b>.')}
-        ${manualStep('Choose the <b>project</b> first. Only that project\'s features are then offered for a bug or enhancement to belong to.')}
-        ${manualStep('Give a clear title. For a bug, fill in the steps to reproduce, the expected and actual results, the environment and the severity.')}
+        ${manualStep('Go to <b>Work</b> and press the button for the type: <b>Feature</b>, <b>Bug</b>, <b>Enhancement</b>, <b>Announcement</b>, <b>Epic</b>, <b>Spike</b>, <b>Tech debt</b>, or <b>Additional feature</b>.')}
+        ${manualStep('Choose the <b>project</b> first. A bug or enhancement can only belong to a feature of that project.')}
+        ${manualStep('Give a clear title and a <b>description</b>. Every item needs a description.')}
+        ${manualStep('A <b>feature</b> needs its <b>acceptance criteria</b>: how everyone will know it is finished.')}
+        ${manualStep('A <b>bug</b> belongs to a feature, and needs its steps to reproduce, the expected and actual results, the environment and how bad it is.')}
+        ${manualStep('An <b>announcement</b> needs only a title and a description.')}
         ${manualStep('Set the dates and estimate. Assign the work, or leave it for someone to pick up from <b>My day</b>.')}
         ${manualStep('Use <b>Draft with AI</b> only if your administrator has turned it on. A draft is never saved until you accept it.')}
+      </ol>
+    </section>
+
+    <section class="card" id="manual-types"><h2>Work types and the backlog</h2>
+      <p>Every item has one type. The types fit into a hierarchy: a project holds epics, an epic holds features (stories), and a feature holds bugs, enhancements and subtasks. Tasks, spikes and tech debt stand at story level and hold subtasks.</p>
+      <ul class="plain">
+        <li><b>Spike</b>: time-boxed research that answers a question and makes a decision. The form starts with the question, the time-box and the acceptance criteria, and you edit them.</li>
+        <li><b>Tech debt</b>: refactoring or cleanup with a clear payoff. The form starts with why it matters and the acceptance criteria, and you edit them.</li>
+        <li><b>Subtask</b>: a piece of a feature, bug, task, spike or tech debt item.</li>
+      </ul>
+      <ol class="plain">
+        ${manualStep('<b>Backlog</b> (menu, top) lists every pending item of any type, with who has it. Use its tabs and filters to narrow the list. New work is added from the <b>Work</b> menu.')}
+        ${manualStep('Each project has its own <b>Backlog</b> on the <b>Bugs, tasks &amp; news</b> tab. It lists the work not yet in a sprint. Plan it into a sprint from <b>Sprints</b>.')}
       </ol>
     </section>
 

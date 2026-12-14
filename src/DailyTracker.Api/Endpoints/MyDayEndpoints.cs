@@ -13,7 +13,7 @@ public static class MyDayEndpoints
     public sealed record PlanRequest(Guid? ItemId, bool? Planned);
 
     // The kinds of work a person picks for the day (epics and announcements are not built by one person).
-    private static readonly string[] PickTypes = [ItemTypes.Feature, ItemTypes.Bug, ItemTypes.Enhancement, ItemTypes.Task, ItemTypes.Subtask];
+    private static readonly string[] PickTypes = [ItemTypes.Feature, ItemTypes.Bug, ItemTypes.Enhancement, ItemTypes.Task, ItemTypes.Subtask, ItemTypes.Spike, ItemTypes.TechDebt];
 
     public static void MapMyDayEndpoints(this WebApplication app)
     {

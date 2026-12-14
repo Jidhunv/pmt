@@ -39,7 +39,7 @@ deadlines and timelines, stages with questionnaires, sprints, bugs, clients and 
    ```
 
    The first run applies the database migrations, creates the default roles, and creates the admin account from `.env`.
-   Open http://localhost:5258 and log in with `DT_ADMIN_USERNAME` and `DT_ADMIN_PASSWORD`.
+   Open the address shown in the console (by default http://localhost:5258) and log in with `DT_ADMIN_USERNAME` and `DT_ADMIN_PASSWORD`.
 
 5. Run the tests. They create and drop their own throwaway databases:
 

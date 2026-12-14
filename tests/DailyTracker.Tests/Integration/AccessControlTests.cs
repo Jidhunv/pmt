@@ -109,8 +109,8 @@ public class AccessControlTests(AppFixture app) : IClassFixture<AppFixture>
         var (token, _) = await CreateMemberAsync();
         using var member = app.Factory.CreateClient().As(token);
         Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/logs", new { kind = "work", text = new string('x', 6000) })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title = "" })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/items", new { type = "bug", title = "orphan", parentId = Guid.NewGuid() })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", estimateMinutes = 60, title = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync("/api/items", new { type = "bug", stepsToReproduce = "Open the page.", expectedResult = "It loads.", actualResult = "It hangs.", environment = "Chrome", title = "orphan", parentId = Guid.NewGuid() })).StatusCode);
     }
 
     [Fact]

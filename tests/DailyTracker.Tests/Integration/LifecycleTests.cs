@@ -26,7 +26,7 @@ public class LifecycleTests(AppFixture app) : IClassFixture<AppFixture>
     {
         var project = await admin.PostAsJsonAsync("/api/projects", new { productId = await admin.NewProduct(), plannedHours = 100, name = "Lifecycle " + Guid.NewGuid().ToString("N")[..6] });
         var projectId = IdOf(await project.Content.ReadAsStringAsync());
-        var item = await admin.PostAsJsonAsync("/api/items", new { type = "feature", estimateMinutes = 60, title, projectId, requestedByClient = true });
+        var item = await admin.PostAsJsonAsync("/api/items", new { type = "feature", acceptanceCriteria = "Done when the owner agrees.", estimateMinutes = 60, title, projectId, requestedByClient = true });
         item.EnsureSuccessStatusCode();
         return IdOf(await item.Content.ReadAsStringAsync());
     }

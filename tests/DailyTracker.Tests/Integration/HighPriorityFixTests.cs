@@ -48,6 +48,18 @@ public class HighPriorityFixTests(AppFixture app) : IClassFixture<AppFixture>
         Assert.Equal("Choose a project for this task.", await ErrorOf(r));
     }
 
+    // Spikes and tech debt are project work too, so they are refused without a project, like a task.
+    [Theory]
+    [InlineData("spike")]
+    [InlineData("tech_debt")]
+    public async Task ASpikeOrTechDebtWithoutAProjectIsRefused(string type)
+    {
+        var admin = await AdminAsync();
+        var r = await admin.PostAsJsonAsync("/api/items", new { type, title = "No project" });
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal("Choose a project for this item.", await ErrorOf(r));
+    }
+
     // Input checks: a control character anywhere in a JSON value is refused.
     [Fact]
     public async Task AControlCharacterInAnyTextFieldIsRefused()
@@ -82,7 +94,7 @@ public class HighPriorityFixTests(AppFixture app) : IClassFixture<AppFixture>
         var admin = await AdminAsync();
         var r = await admin.PostAsJsonAsync("/api/items", new
         {
-            type = "bug", title = "Line\nbreak\tand tab", description = "Step one.\r\nStep two.",
+            type = "announcement", title = "Line\nbreak\tand tab", description = "Step one.\r\nStep two.",
         });
         Assert.NotEqual(HttpStatusCode.BadRequest, r.StatusCode);
     }
